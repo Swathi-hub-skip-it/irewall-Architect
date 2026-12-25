@@ -633,16 +633,6 @@ function validateAndApplyRule() {
     return;
   }
 
-  const duplicate = gameState.firewallRules.find(
-    (r) => r.categoryKey === rb.selectedCategory
-  );
-  if (duplicate) {
-    rb.validationMessage = `Rule for ${duplicate.categoryLabel} already exists.`;
-    rb.validationOk = false;
-    rb.validationTimer = 2.5;
-    return;
-  }
-
   const catObj = RULE_CATEGORIES.find((c) => c.key === rb.selectedCategory);
   const cost = catObj ? catObj.cost : 25;
   if (rb.selectedCategory === "BENIGN" && rb.selectedAction === "BLOCK") {
@@ -676,9 +666,13 @@ function validateAndApplyRule() {
 function evaluateIncomingPacket(pkt) {
   const ev = gameState.evaluation;
   const categoryKey = pkt.isThreat ? pkt.attackType : "BENIGN";
-  const matchingRule = gameState.firewallRules.find(
+  const matchingRules = gameState.firewallRules.filter(
     (r) => r.categoryKey === categoryKey
   );
+  const matchingRule = matchingRules[0] || null;
+  const hasPriorityConflict =
+    matchingRules.length > 1 &&
+    matchingRules.some((r) => r.action !== matchingRule.action);
 
   let result = "allowed";
   if (pkt.isThreat) {
@@ -696,7 +690,9 @@ function evaluateIncomingPacket(pkt) {
         0,
         gameState.firewallCore.integrity - 8
       );
-      ev.feedbackMessage = matchingRule
+      ev.feedbackMessage = hasPriorityConflict
+        ? `PRIORITY CONFLICT: #1 ALLOW overrode BLOCK for ${pkt.category}! (-50)`
+        : matchingRule
         ? `MISCONFIGURED: ${pkt.category} was ALLOWED! (-50)`
         : `MISSED: No BLOCK rule for ${pkt.category}! (-50)`;
       ev.feedbackOk = false;
@@ -901,11 +897,27 @@ canvas.addEventListener("mousedown", (e) => {
       return;
     }
 
-    // Active Rules remove click
+    // Active Rules priority reorder (▲ / ▼) & remove ([×]) clicks
     const arX = 826;
     const arY = 586;
     for (let i = 0; i < Math.min(gameState.firewallRules.length, 4); i++) {
-      const rmRect = { x: arX + 204, y: arY + 28 + i * 20, width: 18, height: 16 };
+      const ry = arY + 28 + i * 20;
+      if (i > 0 && isPointInRect(pos.x, pos.y, { x: arX + 162, y: ry, width: 16, height: 16 })) {
+        const tmp = gameState.firewallRules[i - 1];
+        gameState.firewallRules[i - 1] = gameState.firewallRules[i];
+        gameState.firewallRules[i] = tmp;
+        return;
+      }
+      if (
+        i < gameState.firewallRules.length - 1 &&
+        isPointInRect(pos.x, pos.y, { x: arX + 182, y: ry, width: 16, height: 16 })
+      ) {
+        const tmp = gameState.firewallRules[i + 1];
+        gameState.firewallRules[i + 1] = gameState.firewallRules[i];
+        gameState.firewallRules[i] = tmp;
+        return;
+      }
+      const rmRect = { x: arX + 204, y: ry, width: 18, height: 16 };
       if (isPointInRect(pos.x, pos.y, rmRect)) {
         const [removed] = gameState.firewallRules.splice(i, 1);
         gameState.resources.ruleBudget = Math.min(
@@ -1657,13 +1669,24 @@ function drawActiveRulesPanel() {
     const ry = y + 36 + i * 20;
     const isBlock = rule.action === "BLOCK";
 
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`#${i + 1}`, x + 10, ry);
+
     ctx.fillStyle = isBlock ? "#ef4444" : "#34d399";
     ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(rule.action, x + 12, ry);
+    ctx.fillText(rule.action, x + 32, ry);
 
     ctx.fillStyle = CONFIG.TEXT_PRIMARY;
     ctx.font = "11px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText(rule.categoryLabel, x + 64, ry);
+    ctx.fillText(rule.categoryLabel, x + 82, ry);
+
+    ctx.fillStyle = i > 0 ? "#38bdf8" : "#334155";
+    ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("▲", x + 164, ry);
+
+    ctx.fillStyle = i < gameState.firewallRules.length - 1 ? "#38bdf8" : "#334155";
+    ctx.fillText("▼", x + 184, ry);
 
     ctx.fillStyle = "#94a3b8";
     ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
