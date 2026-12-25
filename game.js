@@ -128,14 +128,24 @@ const gameState = {
   },
   incomingNodes: [
     { id: "IN-01", label: "EXT-GATE A", x: 130, y: 180, status: "active" },
-    { id: "IN-02", label: "EXT-GATE B", x: 130, y: 370, status: "active" },
-    { id: "IN-03", label: "EXT-GATE C", x: 130, y: 560, status: "warning" },
+    { id: "IN-02", label: "EXT-GATE B", x: 130, y: 310, status: "active" },
+    { id: "IN-03", label: "EXT-GATE C", x: 130, y: 440, status: "warning" },
+    { id: "IN-04", label: "EXT-GATE D", x: 130, y: 560, status: "active", minLevel: 2 },
   ],
   serverStations: [
     { id: "SRV-01", label: "AUTH DB", x: 1120, y: 180, load: 0.42, leds: [1, 1, 0, 1] },
-    { id: "SRV-02", label: "CORE API", x: 1120, y: 370, load: 0.68, leds: [1, 1, 1, 0] },
-    { id: "SRV-03", label: "VAULT", x: 1120, y: 560, load: 0.25, leds: [1, 0, 1, 1] },
+    { id: "SRV-02", label: "CORE API", x: 1120, y: 310, load: 0.68, leds: [1, 1, 1, 0] },
+    { id: "SRV-03", label: "VAULT", x: 1120, y: 440, load: 0.25, leds: [1, 0, 1, 1] },
+    { id: "SRV-04", label: "AI CORE", x: 1120, y: 560, load: 0.55, leds: [1, 1, 0, 0], minLevel: 2 },
   ],
+  switchPanels: [
+    { id: "SW-A", label: "DEEP SCAN", x: 470, y: 150, active: false },
+    { id: "SW-B", label: "SURGE SHUNT", x: 810, y: 150, active: false },
+  ],
+  resources: {
+    cpu: 38,
+    bandwidth: 45,
+  },
   packets: [],
   packetSpawnTimer: 0,
   nextPacketId: 1,
@@ -210,12 +220,18 @@ function startGame() {
 
 function spawnNetworkPacket() {
   const isIncoming = Math.random() < 0.72;
-  const lane = Math.floor(Math.random() * 3);
+  const activeIncoming = gameState.incomingNodes.filter(
+    (n) => !n.minLevel || gameState.evaluation.level >= n.minLevel
+  );
+  const activeServers = gameState.serverStations.filter(
+    (s) => !s.minLevel || gameState.evaluation.level >= s.minLevel
+  );
+  const lane = Math.floor(Math.random() * activeIncoming.length);
   const isThreat = isIncoming && Math.random() < 0.55;
   const id = `PKT-${String(gameState.nextPacketId++).padStart(3, "0")}`;
 
   if (isIncoming) {
-    const start = gameState.incomingNodes[lane];
+    const start = activeIncoming[lane];
     const availableAttacks =
       gameState.evaluation.level === 1
         ? ["MALWARE", "PHISHING"]
@@ -248,7 +264,7 @@ function spawnNetworkPacket() {
       radius: isThreat ? 11 : 6,
     });
   } else {
-    const end = gameState.serverStations[lane];
+    const end = activeServers[lane % activeServers.length];
     gameState.packets.push({
       id,
       x: gameState.firewallCore.x + 70,
@@ -423,6 +439,7 @@ function getStationColliders() {
   ];
 
   for (const node of gameState.incomingNodes) {
+    if (node.minLevel && gameState.evaluation.level < node.minLevel) continue;
     colliders.push({
       type: "incoming",
       id: node.id,
@@ -439,6 +456,7 @@ function getStationColliders() {
   }
 
   for (const srv of gameState.serverStations) {
+    if (srv.minLevel && gameState.evaluation.level < srv.minLevel) continue;
     colliders.push({
       type: "server",
       id: srv.id,
@@ -452,6 +470,24 @@ function getStationColliders() {
       cy: srv.y,
       ref: srv,
     });
+  }
+
+  if (gameState.evaluation.level >= 2) {
+    for (const sw of gameState.switchPanels) {
+      colliders.push({
+        type: "switch",
+        id: sw.id,
+        label: sw.label,
+        shape: "rect",
+        x: sw.x - 32,
+        y: sw.y - 20,
+        width: 64,
+        height: 40,
+        cx: sw.x,
+        cy: sw.y,
+        ref: sw,
+      });
+    }
   }
 
   return colliders;
@@ -672,6 +708,9 @@ function interactWithStation() {
     p.interactionMessage = `${st.id} (${st.label}): GATEWAY VERIFIED`;
   } else if (st.type === "server") {
     p.interactionMessage = `${st.id} (${st.label}): LOAD ${Math.round(st.ref.load * 100)}%`;
+  } else if (st.type === "switch") {
+    st.ref.active = !st.ref.active;
+    p.interactionMessage = `${st.id} (${st.label}): ${st.ref.active ? "ENGAGED" : "DISENGAGED"}`;
   }
   p.interactionTimer = 2.2;
 }
@@ -870,7 +909,8 @@ window.addEventListener("keyup", (e) => {
 // ============================================================================
 
 function drawBackgroundGrid() {
-  // Deep cyber control-room gradient
+  // Deep cyber control-room gradient (visually distinct in Level 2+)
+  const isAdv = gameState.current === GAME_STATES.PLAYING && gameState.evaluation.level >= 2;
   const grad = ctx.createRadialGradient(
     CONFIG.LOGICAL_WIDTH / 2,
     CONFIG.LOGICAL_HEIGHT / 2,
@@ -879,13 +919,13 @@ function drawBackgroundGrid() {
     CONFIG.LOGICAL_HEIGHT / 2,
     780
   );
-  grad.addColorStop(0, "#101c36");
-  grad.addColorStop(1, "#060a14");
+  grad.addColorStop(0, isAdv ? "#231033" : "#101c36");
+  grad.addColorStop(1, isAdv ? "#09040f" : "#060a14");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
 
   // Subtle perspective grid
-  ctx.strokeStyle = CONFIG.GRID_COLOR;
+  ctx.strokeStyle = isAdv ? "rgba(236, 72, 153, 0.08)" : CONFIG.GRID_COLOR;
   ctx.lineWidth = 1;
   const gridSize = 40;
 
@@ -1040,6 +1080,7 @@ function drawNetworkPaths() {
 
   // Incoming paths (left -> center)
   for (const node of gameState.incomingNodes) {
+    if (node.minLevel && gameState.evaluation.level < node.minLevel) continue;
     ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -1062,6 +1103,7 @@ function drawNetworkPaths() {
 
   // Outgoing paths (center -> right)
   for (const srv of gameState.serverStations) {
+    if (srv.minLevel && gameState.evaluation.level < srv.minLevel) continue;
     ctx.strokeStyle = "rgba(52, 211, 153, 0.25)";
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -1640,18 +1682,63 @@ function drawLevel1Guide() {
   }
 }
 
+function drawLevel2Environment() {
+  if (gameState.evaluation.level < 2) return;
+
+  // Environmental switch panels
+  for (const sw of gameState.switchPanels) {
+    ctx.fillStyle = sw.active ? "rgba(168, 85, 247, 0.25)" : "rgba(15, 23, 42, 0.92)";
+    ctx.strokeStyle = sw.active ? "#a855f7" : "#64748b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(sw.x - 32, sw.y - 20, 64, 40, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = sw.active ? "#e9d5ff" : CONFIG.TEXT_MUTED;
+    ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(sw.id, sw.x, sw.y - 6);
+    ctx.font = "9px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(sw.active ? "ON" : "OFF", sw.x, sw.y + 8);
+  }
+
+  // Resource management indicators (CPU & Bandwidth)
+  const cpuLoad = Math.min(100, 35 + gameState.packets.length * 4 + (gameState.switchPanels[0].active ? 15 : 0));
+  const bwLoad = Math.min(100, 30 + gameState.packets.length * 5 - (gameState.switchPanels[1].active ? 12 : 0));
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.9)";
+  ctx.strokeStyle = "rgba(236, 72, 153, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(24, 68, 220, 56, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#ec4899";
+  ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(`CPU: ${cpuLoad}%`, 36, 84);
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillText(`BANDWIDTH: ${Math.max(10, bwLoad)}%`, 36, 106);
+}
+
 function drawGameplayScreen() {
   drawNetworkPaths();
   drawPackets();
   drawBarrierEffects();
 
   for (const node of gameState.incomingNodes) {
+    if (node.minLevel && gameState.evaluation.level < node.minLevel) continue;
     drawIncomingNodeSprite(node);
   }
   for (const srv of gameState.serverStations) {
+    if (srv.minLevel && gameState.evaluation.level < srv.minLevel) continue;
     drawServerStationSprite(srv);
   }
 
+  drawLevel2Environment();
   drawFirewallCore();
   drawPlayer();
   drawSelectedAttackPanel();
