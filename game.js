@@ -221,8 +221,28 @@ function startGame() {
   gameState.tutorial.feedback = "";
 }
 
-function spawnNetworkPacket() {
-  const isIncoming = Math.random() < 0.72;
+function spawnTrafficPattern() {
+  const lvl = gameState.evaluation.level;
+  if (lvl === 1) {
+    spawnNetworkPacket();
+    return;
+  }
+
+  // Level 2+: alternate between single packets, mixed waves, and simultaneous multi-lane bursts
+  const roll = Math.random();
+  if (roll < 0.35) {
+    // Simultaneous multi-lane burst with mixed legitimate and attack traffic
+    const burstCount = Math.min(3, 2 + Math.floor((lvl - 2) * 0.5));
+    for (let i = 0; i < burstCount; i++) {
+      spawnNetworkPacket(i);
+    }
+  } else {
+    spawnNetworkPacket();
+  }
+}
+
+function spawnNetworkPacket(forcedLane = null) {
+  const isIncoming = forcedLane !== null ? true : Math.random() < 0.72;
   const activeIncoming = gameState.incomingNodes.filter(
     (n) =>
       (!n.minLevel || gameState.evaluation.level >= n.minLevel) &&
@@ -231,7 +251,10 @@ function spawnNetworkPacket() {
   const activeServers = gameState.serverStations.filter(
     (s) => !s.minLevel || gameState.evaluation.level >= s.minLevel
   );
-  const lane = Math.floor(Math.random() * activeIncoming.length);
+  const lane =
+    forcedLane !== null
+      ? forcedLane % activeIncoming.length
+      : Math.floor(Math.random() * activeIncoming.length);
   const isThreat = isIncoming && Math.random() < 0.55;
   const id = `PKT-${String(gameState.nextPacketId++).padStart(3, "0")}`;
 
@@ -353,15 +376,21 @@ function updateGame(dt) {
     );
   }
 
-  // Spawn and move animated network packets (slower & simpler in Level 1)
-  const spawnInterval =
+  // Spawn and move animated network packets with changing wave frequencies
+  const baseInterval =
     gameState.evaluation.level === 1
       ? 0.95
-      : Math.max(0.35, 0.75 - (gameState.evaluation.level - 2) * 0.1);
+      : Math.max(0.32, 0.72 - (gameState.evaluation.level - 2) * 0.1);
+  const waveMod =
+    gameState.evaluation.level >= 2
+      ? 0.15 * Math.sin(gameState.elapsedTime * 0.8)
+      : 0;
+  const spawnInterval = Math.max(0.25, baseInterval + waveMod);
+
   gameState.packetSpawnTimer += dt;
   if (gameState.packetSpawnTimer >= spawnInterval) {
     gameState.packetSpawnTimer = 0;
-    spawnNetworkPacket();
+    spawnTrafficPattern();
   }
 
   for (let i = gameState.packets.length - 1; i >= 0; i--) {
