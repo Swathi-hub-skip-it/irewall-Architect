@@ -173,7 +173,7 @@ const gameState = {
     level: 1,
     levelTargetScore: 500,
     levelProgress: 0,
-    timeRemaining: 60,
+    timeRemaining: 75,
     blockedCount: 0,
     allowedCount: 0,
     breachCount: 0,
@@ -210,7 +210,7 @@ function startGame() {
   gameState.evaluation.level = 1;
   gameState.evaluation.levelTargetScore = 500;
   gameState.evaluation.levelProgress = 0;
-  gameState.evaluation.timeRemaining = 60;
+  gameState.evaluation.timeRemaining = 75;
   gameState.evaluation.blockedCount = 0;
   gameState.evaluation.allowedCount = 0;
   gameState.evaluation.breachCount = 0;
@@ -376,16 +376,16 @@ function updateGame(dt) {
     );
   }
 
-  // Spawn and move animated network packets with changing wave frequencies
+  // Spawn and move animated network packets with balanced wave frequencies
   const baseInterval =
     gameState.evaluation.level === 1
-      ? 0.95
-      : Math.max(0.32, 0.72 - (gameState.evaluation.level - 2) * 0.1);
+      ? 1.15
+      : Math.max(0.38, 0.62 - (gameState.evaluation.level - 2) * 0.08);
   const waveMod =
     gameState.evaluation.level >= 2
-      ? 0.15 * Math.sin(gameState.elapsedTime * 0.8)
+      ? 0.12 * Math.sin(gameState.elapsedTime * 0.8)
       : 0;
-  const spawnInterval = Math.max(0.25, baseInterval + waveMod);
+  const spawnInterval = Math.max(0.3, baseInterval + waveMod);
 
   gameState.packetSpawnTimer += dt;
   if (gameState.packetSpawnTimer >= spawnInterval) {
@@ -617,10 +617,10 @@ function updatePlayer(dt) {
 }
 
 const RULE_CATEGORIES = [
-  { key: "MALWARE", label: "Malware", cost: 30 },
-  { key: "PHISHING", label: "Phishing", cost: 25 },
-  { key: "UNAUTHORIZED_ACCESS", label: "Unauth", cost: 35 },
-  { key: "DENIAL_OF_SERVICE", label: "DoS", cost: 40 },
+  { key: "MALWARE", label: "Malware", cost: 25 },
+  { key: "PHISHING", label: "Phishing", cost: 20 },
+  { key: "UNAUTHORIZED_ACCESS", label: "Unauth", cost: 30 },
+  { key: "DENIAL_OF_SERVICE", label: "DoS", cost: 35 },
   { key: "BENIGN", label: "Benign", cost: 15 },
 ];
 
@@ -717,7 +717,7 @@ function evaluateIncomingPacket(pkt) {
   if (ev.score >= ev.levelTargetScore) {
     ev.level += 1;
     ev.levelTargetScore += 750;
-    ev.timeRemaining = Math.max(30, 60 - (ev.level - 1) * 5);
+    ev.timeRemaining = Math.max(40, 60 - (ev.level - 2) * 5);
     ev.feedbackMessage = `LEVEL ${ev.level} UNLOCKED!`;
     ev.feedbackOk = true;
     ev.feedbackTimer = 3.0;
