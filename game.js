@@ -177,6 +177,7 @@ const ATTACK_KEYS = Object.keys(ATTACK_CATEGORIES);
 const GAME_STATES = {
   TITLE: "TITLE",
   PLAYING: "PLAYING",
+  LEVEL_COMPLETE: "LEVEL_COMPLETE",
   GAME_OVER: "GAME_OVER",
 };
 
@@ -270,12 +271,21 @@ const gameState = {
     feedbackTimer: 0,
   },
   restartButton: {
-    x: CONFIG.LOGICAL_WIDTH / 2 - 130,
-    y: CONFIG.LOGICAL_HEIGHT / 2 + 80,
-    width: 260,
-    height: 52,
+    x: CONFIG.LOGICAL_WIDTH / 2 - 220,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 95,
+    width: 200,
+    height: 48,
     hovered: false,
   },
+  menuButton: {
+    x: CONFIG.LOGICAL_WIDTH / 2 + 20,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 95,
+    width: 200,
+    height: 48,
+    hovered: false,
+  },
+  loseReason: "",
+  completedLevel: 1,
   bgParticles: Array.from({ length: 36 }, (_, i) => ({
     x: (i * 197) % CONFIG.LOGICAL_WIDTH,
     y: (i * 113) % CONFIG.LOGICAL_HEIGHT,
@@ -433,11 +443,19 @@ function updateGame(dt) {
     return;
   }
 
-  if (gameState.current === GAME_STATES.GAME_OVER) {
+  if (
+    gameState.current === GAME_STATES.GAME_OVER ||
+    gameState.current === GAME_STATES.LEVEL_COMPLETE
+  ) {
     gameState.restartButton.hovered = isPointInRect(
       input.mouse.x,
       input.mouse.y,
       gameState.restartButton
+    );
+    gameState.menuButton.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.menuButton
     );
     return;
   }
@@ -448,6 +466,13 @@ function updateGame(dt) {
     gameState.evaluation.timeRemaining - dt
   );
   if (gameState.evaluation.timeRemaining <= 0) {
+    gameState.loseReason = "TIME EXPIRED BEFORE REACHING TARGET SCORE";
+    gameState.current = GAME_STATES.GAME_OVER;
+    gameState.stateTransitionAlpha = 1;
+    return;
+  }
+  if (gameState.firewallCore.integrity <= 0) {
+    gameState.loseReason = "FIREWALL INTEGRITY DEPLETED BY BREACHES";
     gameState.current = GAME_STATES.GAME_OVER;
     gameState.stateTransitionAlpha = 1;
     return;
@@ -816,14 +841,11 @@ function evaluateIncomingPacket(pkt) {
     }
   }
 
-  // Unlock next level when required score is reached
+  // Unlock next level or complete Level 2 when required score is reached
   if (ev.score >= ev.levelTargetScore) {
-    ev.level += 1;
-    ev.levelTargetScore += 750;
-    ev.timeRemaining = Math.max(40, 60 - (ev.level - 2) * 5);
-    ev.feedbackMessage = `LEVEL ${ev.level} UNLOCKED!`;
-    ev.feedbackOk = true;
-    ev.feedbackTimer = 3.0;
+    gameState.completedLevel = ev.level;
+    gameState.current = GAME_STATES.LEVEL_COMPLETE;
+    gameState.stateTransitionAlpha = 1;
     audio.playLevelComplete();
   }
   ev.levelProgress = Math.min(1, ev.score / ev.levelTargetScore);
@@ -949,11 +971,36 @@ canvas.addEventListener("mousedown", (e) => {
   }
 
   if (
-    gameState.current === GAME_STATES.GAME_OVER &&
-    isPointInRect(pos.x, pos.y, gameState.restartButton)
+    gameState.current === GAME_STATES.GAME_OVER ||
+    gameState.current === GAME_STATES.LEVEL_COMPLETE
   ) {
-    startGame();
-    return;
+    if (isPointInRect(pos.x, pos.y, gameState.restartButton)) {
+      audio.playButton();
+      if (
+        gameState.current === GAME_STATES.LEVEL_COMPLETE &&
+        gameState.completedLevel === 1
+      ) {
+        // Advance to Level 2
+        const ev = gameState.evaluation;
+        ev.level = 2;
+        ev.levelTargetScore += 750;
+        ev.levelProgress = Math.min(1, ev.score / ev.levelTargetScore);
+        ev.timeRemaining = 60;
+        gameState.packets = [];
+        gameState.effects = [];
+        gameState.current = GAME_STATES.PLAYING;
+        gameState.stateTransitionAlpha = 1;
+      } else {
+        startGame();
+      }
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, gameState.menuButton)) {
+      audio.playButton();
+      gameState.current = GAME_STATES.TITLE;
+      gameState.stateTransitionAlpha = 1;
+      return;
+    }
   }
 
   if (gameState.current === GAME_STATES.PLAYING) {
@@ -2038,6 +2085,61 @@ function drawGameplayScreen() {
   drawControlRoomHUD();
 }
 
+function drawEndScreenButtons(primaryLabel) {
+  const rBtn = gameState.restartButton;
+  const mBtn = gameState.menuButton;
+
+  for (const [btn, label, color] of [
+    [rBtn, primaryLabel, CONFIG.ACCENT_COLOR],
+    [mBtn, "MAIN MENU", "#94a3b8"],
+  ]) {
+    ctx.fillStyle = btn.hovered ? "rgba(0, 229, 255, 0.22)" : "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+    ctx.font = "bold 16px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(label, btn.x + btn.width / 2, btn.y + btn.height / 2);
+  }
+}
+
+function drawLevelCompleteScreen() {
+  const cx = CONFIG.LOGICAL_WIDTH / 2;
+  const cy = CONFIG.LOGICAL_HEIGHT / 2;
+  const ev = gameState.evaluation;
+  const isFinal = gameState.completedLevel >= 2;
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#34d399";
+  ctx.font = "bold 52px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    isFinal ? "LEVEL 2 COMPLETE // VICTORY!" : "LEVEL 1 COMPLETE",
+    cx,
+    cy - 105
+  );
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "22px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(`FINAL SCORE: ${ev.score}`, cx, cy - 40);
+
+  ctx.fillStyle = CONFIG.TEXT_MUTED;
+  ctx.font = "16px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    `BLOCKED: ${ev.blockedCount}   |   ALLOWED: ${ev.allowedCount}   |   MISSED: ${ev.breachCount}   |   INTEGRITY: ${gameState.firewallCore.integrity}%`,
+    cx,
+    cy + 10
+  );
+
+  drawEndScreenButtons(isFinal ? "PLAY AGAIN" : "NEXT LEVEL");
+}
+
 function drawGameOverScreen() {
   const cx = CONFIG.LOGICAL_WIDTH / 2;
   const cy = CONFIG.LOGICAL_HEIGHT / 2;
@@ -2046,31 +2148,26 @@ function drawGameOverScreen() {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#ef4444";
-  ctx.font = "bold 56px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("TIME EXPIRED", cx, cy - 90);
+  ctx.font = "bold 54px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("GAME OVER", cx, cy - 110);
+
+  ctx.fillStyle = "#f59e0b";
+  ctx.font = "bold 18px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(gameState.loseReason || "SIMULATION FAILED", cx, cy - 55);
 
   ctx.fillStyle = CONFIG.TEXT_PRIMARY;
-  ctx.font = "22px 'Segoe UI', system-ui, sans-serif";
+  ctx.font = "20px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(`FINAL SCORE: ${ev.score}   |   LEVEL: ${ev.level}`, cx, cy - 10);
+
+  ctx.fillStyle = CONFIG.TEXT_MUTED;
+  ctx.font = "15px 'Segoe UI', system-ui, sans-serif";
   ctx.fillText(
-    `FINAL SCORE: ${ev.score}   |   BLOCKED: ${ev.blockedCount}   |   LEVEL: ${ev.level}`,
+    `BLOCKED: ${ev.blockedCount}   |   ALLOWED: ${ev.allowedCount}   |   MISSED: ${ev.breachCount}`,
     cx,
-    cy - 20
+    cy + 30
   );
 
-  const btn = gameState.restartButton;
-  ctx.fillStyle = btn.hovered
-    ? "rgba(0, 229, 255, 0.22)"
-    : "rgba(0, 229, 255, 0.1)";
-  ctx.strokeStyle = CONFIG.ACCENT_COLOR;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 8);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
-  ctx.font = "bold 18px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("RESTART SIMULATION", cx, btn.y + btn.height / 2);
+  drawEndScreenButtons("RESTART");
 }
 
 function renderGame() {
@@ -2078,6 +2175,8 @@ function renderGame() {
 
   if (gameState.current === GAME_STATES.TITLE) {
     drawTitleScreen();
+  } else if (gameState.current === GAME_STATES.LEVEL_COMPLETE) {
+    drawLevelCompleteScreen();
   } else if (gameState.current === GAME_STATES.GAME_OVER) {
     drawGameOverScreen();
   } else {
