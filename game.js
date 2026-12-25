@@ -159,9 +159,8 @@ const gameState = {
   evaluation: {
     score: 0,
     level: 1,
+    levelTargetScore: 500,
     levelProgress: 0,
-    packetsPerLevel: 12,
-    processedInLevel: 0,
     timeRemaining: 60,
     blockedCount: 0,
     allowedCount: 0,
@@ -196,8 +195,8 @@ function startGame() {
   gameState.firewallCore.integrity = 100;
   gameState.evaluation.score = 0;
   gameState.evaluation.level = 1;
+  gameState.evaluation.levelTargetScore = 500;
   gameState.evaluation.levelProgress = 0;
-  gameState.evaluation.processedInLevel = 0;
   gameState.evaluation.timeRemaining = 60;
   gameState.evaluation.blockedCount = 0;
   gameState.evaluation.allowedCount = 0;
@@ -591,14 +590,7 @@ function evaluateIncomingPacket(pkt) {
     (r) => r.categoryKey === categoryKey
   );
 
-  ev.processedInLevel += 1;
-  if (ev.processedInLevel >= ev.packetsPerLevel) {
-    ev.level += 1;
-    ev.processedInLevel = 0;
-    ev.timeRemaining = Math.max(30, 60 - (ev.level - 1) * 5);
-  }
-  ev.levelProgress = ev.processedInLevel / ev.packetsPerLevel;
-
+  let result = "allowed";
   if (pkt.isThreat) {
     if (matchingRule && matchingRule.action === "BLOCK") {
       ev.blockedCount += 1;
@@ -606,7 +598,7 @@ function evaluateIncomingPacket(pkt) {
       ev.feedbackMessage = `BLOCKED ${pkt.category} (+100)`;
       ev.feedbackOk = true;
       ev.feedbackTimer = 2.0;
-      return "blocked";
+      result = "blocked";
     } else {
       ev.breachCount += 1;
       ev.score = Math.max(0, ev.score - 50);
@@ -619,7 +611,7 @@ function evaluateIncomingPacket(pkt) {
         : `MISSED: No BLOCK rule for ${pkt.category}! (-50)`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
-      return "breach";
+      result = "breach";
     }
   } else {
     if (matchingRule && matchingRule.action === "BLOCK") {
@@ -627,13 +619,26 @@ function evaluateIncomingPacket(pkt) {
       ev.feedbackMessage = `MISCONFIGURED: Legitimate traffic blocked! (-25)`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
-      return "blocked";
+      result = "blocked";
     } else {
       ev.allowedCount += 1;
       ev.score += 25;
-      return "allowed";
+      result = "allowed";
     }
   }
+
+  // Unlock next level when required score is reached
+  if (ev.score >= ev.levelTargetScore) {
+    ev.level += 1;
+    ev.levelTargetScore += 750;
+    ev.timeRemaining = Math.max(30, 60 - (ev.level - 1) * 5);
+    ev.feedbackMessage = `LEVEL ${ev.level} UNLOCKED!`;
+    ev.feedbackOk = true;
+    ev.feedbackTimer = 3.0;
+  }
+  ev.levelProgress = Math.min(1, ev.score / ev.levelTargetScore);
+
+  return result;
 }
 
 function spawnBarrierEffect(x, y, result) {
