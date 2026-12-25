@@ -149,6 +149,14 @@ const gameState = {
   },
   firewallRules: [],
   nextRuleId: 1,
+  evaluation: {
+    blockedCount: 0,
+    allowedCount: 0,
+    breachCount: 0,
+    feedbackMessage: "",
+    feedbackOk: true,
+    feedbackTimer: 0,
+  },
   bgParticles: Array.from({ length: 36 }, (_, i) => ({
     x: (i * 197) % CONFIG.LOGICAL_WIDTH,
     y: (i * 113) % CONFIG.LOGICAL_HEIGHT,
@@ -256,6 +264,13 @@ function updateGame(dt) {
     );
   }
 
+  if (gameState.evaluation.feedbackTimer > 0) {
+    gameState.evaluation.feedbackTimer = Math.max(
+      0,
+      gameState.evaluation.feedbackTimer - dt
+    );
+  }
+
   // Spawn and move animated network packets
   gameState.packetSpawnTimer += dt;
   if (gameState.packetSpawnTimer >= 0.45) {
@@ -280,6 +295,9 @@ function updateGame(dt) {
     }
 
     if (dist < 6) {
+      if (pkt.direction === "in") {
+        evaluateIncomingPacket(pkt);
+      }
       if (gameState.selectedPacketId === pkt.id) {
         gameState.selectedPacketId = null;
       }
@@ -447,6 +465,13 @@ function validateAndApplyRule() {
   }
 
   const catObj = RULE_CATEGORIES.find((c) => c.key === rb.selectedCategory);
+  if (rb.selectedCategory === "BENIGN" && rb.selectedAction === "BLOCK") {
+    rb.validationMessage = "Invalid: Cannot BLOCK legitimate Benign traffic.";
+    rb.validationOk = false;
+    rb.validationTimer = 2.8;
+    return;
+  }
+
   gameState.firewallRules.push({
     id: `R-${String(gameState.nextRuleId++).padStart(2, "0")}`,
     categoryKey: rb.selectedCategory,
@@ -457,6 +482,42 @@ function validateAndApplyRule() {
   rb.validationMessage = `Rule applied: ${rb.selectedAction} ${catObj.label}`;
   rb.validationOk = true;
   rb.validationTimer = 2.5;
+}
+
+function evaluateIncomingPacket(pkt) {
+  const ev = gameState.evaluation;
+  const categoryKey = pkt.isThreat ? pkt.attackType : "BENIGN";
+  const matchingRule = gameState.firewallRules.find(
+    (r) => r.categoryKey === categoryKey
+  );
+
+  if (pkt.isThreat) {
+    if (matchingRule && matchingRule.action === "BLOCK") {
+      ev.blockedCount += 1;
+      ev.feedbackMessage = `BLOCKED ${pkt.category} (${pkt.id})`;
+      ev.feedbackOk = true;
+      ev.feedbackTimer = 2.0;
+    } else {
+      ev.breachCount += 1;
+      gameState.firewallCore.integrity = Math.max(
+        0,
+        gameState.firewallCore.integrity - 8
+      );
+      ev.feedbackMessage = matchingRule
+        ? `MISCONFIGURED: ${pkt.category} was ALLOWED!`
+        : `BREACH: No BLOCK rule for ${pkt.category}!`;
+      ev.feedbackOk = false;
+      ev.feedbackTimer = 2.5;
+    }
+  } else {
+    if (matchingRule && matchingRule.action === "BLOCK") {
+      ev.feedbackMessage = `MISCONFIGURED: Legitimate traffic blocked!`;
+      ev.feedbackOk = false;
+      ev.feedbackTimer = 2.5;
+    } else {
+      ev.allowedCount += 1;
+    }
+  }
 }
 
 function interactWithStation() {
@@ -738,12 +799,28 @@ function drawControlRoomHUD() {
 
   ctx.textAlign = "right";
   ctx.fillStyle = "#38bdf8";
-  ctx.font = "bold 15px 'Segoe UI', system-ui, sans-serif";
+  ctx.font = "bold 14px 'Segoe UI', system-ui, sans-serif";
+  const ev = gameState.evaluation;
   ctx.fillText(
-    `SHIELD INTEGRITY: ${gameState.firewallCore.integrity}%   |   STATUS: ONLINE`,
+    `BLOCKED: ${ev.blockedCount}  |  ALLOWED: ${ev.allowedCount}  |  BREACHES: ${ev.breachCount}  |  INTEGRITY: ${gameState.firewallCore.integrity}%`,
     CONFIG.LOGICAL_WIDTH - 24,
     28
   );
+
+  if (ev.feedbackTimer > 0 && ev.feedbackMessage) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(10, 18, 36, 0.92)";
+    ctx.strokeStyle = ev.feedbackOk ? "#34d399" : "#ef4444";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(CONFIG.LOGICAL_WIDTH / 2 - 210, 68, 420, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = ev.feedbackOk ? "#34d399" : "#ef4444";
+    ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(ev.feedbackMessage, CONFIG.LOGICAL_WIDTH / 2, 82);
+  }
 
   // Subtle corner brackets for futuristic HUD framing
   ctx.strokeStyle = "rgba(0, 229, 255, 0.4)";
