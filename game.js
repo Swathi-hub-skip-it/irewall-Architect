@@ -149,6 +149,7 @@ const gameState = {
   },
   firewallRules: [],
   nextRuleId: 1,
+  effects: [],
   evaluation: {
     blockedCount: 0,
     allowedCount: 0,
@@ -292,12 +293,36 @@ function updateGame(dt) {
       );
       if (distToCore < 420) pkt.detected = true;
       if (distToCore < 300) pkt.identified = true;
+
+      // Collision detection with the firewall barrier
+      const barrier = {
+        x: gameState.firewallCore.x,
+        y: gameState.firewallCore.y,
+        radius: gameState.firewallCore.radius + 6,
+      };
+      if (circlesOverlap({ x: pkt.x, y: pkt.y, radius: pkt.radius }, barrier)) {
+        const result = evaluateIncomingPacket(pkt);
+        spawnBarrierEffect(pkt.x, pkt.y, result);
+
+        if (result === "blocked") {
+          // Stop blocked attacks at the barrier
+          if (gameState.selectedPacketId === pkt.id) {
+            gameState.selectedPacketId = null;
+          }
+          gameState.packets.splice(i, 1);
+          continue;
+        } else {
+          // Permitted or bypassed traffic passes through to a server station
+          const srv = gameState.serverStations[pkt.lane];
+          pkt.direction = "out";
+          pkt.targetX = srv.x - 46;
+          pkt.targetY = srv.y;
+          continue;
+        }
+      }
     }
 
     if (dist < 6) {
-      if (pkt.direction === "in") {
-        evaluateIncomingPacket(pkt);
-      }
       if (gameState.selectedPacketId === pkt.id) {
         gameState.selectedPacketId = null;
       }
@@ -305,6 +330,16 @@ function updateGame(dt) {
     } else {
       pkt.x += (dx / dist) * pkt.speed * dt;
       pkt.y += (dy / dist) * pkt.speed * dt;
+    }
+  }
+
+  // Update barrier visual effects
+  for (let i = gameState.effects.length - 1; i >= 0; i--) {
+    const fx = gameState.effects[i];
+    fx.age += dt;
+    fx.radius += fx.expandSpeed * dt;
+    if (fx.age >= fx.duration) {
+      gameState.effects.splice(i, 1);
     }
   }
 }
@@ -497,6 +532,7 @@ function evaluateIncomingPacket(pkt) {
       ev.feedbackMessage = `BLOCKED ${pkt.category} (${pkt.id})`;
       ev.feedbackOk = true;
       ev.feedbackTimer = 2.0;
+      return "blocked";
     } else {
       ev.breachCount += 1;
       gameState.firewallCore.integrity = Math.max(
@@ -508,16 +544,37 @@ function evaluateIncomingPacket(pkt) {
         : `BREACH: No BLOCK rule for ${pkt.category}!`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
+      return "breach";
     }
   } else {
     if (matchingRule && matchingRule.action === "BLOCK") {
       ev.feedbackMessage = `MISCONFIGURED: Legitimate traffic blocked!`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
+      return "blocked";
     } else {
       ev.allowedCount += 1;
+      return "allowed";
     }
   }
+}
+
+function spawnBarrierEffect(x, y, result) {
+  const color =
+    result === "blocked"
+      ? "#00e5ff"
+      : result === "allowed"
+      ? "#34d399"
+      : "#ef4444";
+  gameState.effects.push({
+    x,
+    y,
+    radius: 8,
+    expandSpeed: 90,
+    duration: 0.45,
+    age: 0,
+    color,
+  });
 }
 
 function interactWithStation() {
@@ -1355,9 +1412,24 @@ function drawActiveRulesPanel() {
   }
 }
 
+function drawBarrierEffects() {
+  for (const fx of gameState.effects) {
+    const alpha = Math.max(0, 1 - fx.age / fx.duration);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = fx.color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(fx.x, fx.y, fx.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function drawGameplayScreen() {
   drawNetworkPaths();
   drawPackets();
+  drawBarrierEffects();
 
   for (const node of gameState.incomingNodes) {
     drawIncomingNodeSprite(node);
