@@ -221,7 +221,9 @@ function startGame() {
 function spawnNetworkPacket() {
   const isIncoming = Math.random() < 0.72;
   const activeIncoming = gameState.incomingNodes.filter(
-    (n) => !n.minLevel || gameState.evaluation.level >= n.minLevel
+    (n) =>
+      (!n.minLevel || gameState.evaluation.level >= n.minLevel) &&
+      !(n.id === "IN-04" && gameState.switchPanels[1].active)
   );
   const activeServers = gameState.serverStations.filter(
     (s) => !s.minLevel || gameState.evaluation.level >= s.minLevel
@@ -371,8 +373,11 @@ function updateGame(dt) {
         gameState.firewallCore.x - pkt.x,
         gameState.firewallCore.y - pkt.y
       );
-      if (distToCore < 420) pkt.detected = true;
-      if (distToCore < 300) pkt.identified = true;
+      const deepScan = gameState.evaluation.level >= 2 && gameState.switchPanels[0].active;
+      const detectRange = deepScan ? 540 : 420;
+      const idRange = deepScan ? 420 : 300;
+      if (distToCore < detectRange) pkt.detected = true;
+      if (distToCore < idRange) pkt.identified = true;
 
       // Collision detection with the firewall barrier
       const barrier = {
@@ -408,8 +413,15 @@ function updateGame(dt) {
       }
       gameState.packets.splice(i, 1);
     } else {
-      pkt.x += (dx / dist) * pkt.speed * dt;
-      pkt.y += (dy / dist) * pkt.speed * dt;
+      const speedMult =
+        pkt.direction === "in" &&
+        pkt.isThreat &&
+        gameState.evaluation.level >= 2 &&
+        gameState.switchPanels[0].active
+          ? 0.75
+          : 1;
+      pkt.x += (dx / dist) * pkt.speed * speedMult * dt;
+      pkt.y += (dy / dist) * pkt.speed * speedMult * dt;
     }
   }
 
@@ -858,6 +870,25 @@ canvas.addEventListener("mousedown", (e) => {
       }
     }
 
+    // Switch panel direct click in Level 2+
+    if (gameState.evaluation.level >= 2) {
+      for (const sw of gameState.switchPanels) {
+        if (
+          isPointInRect(pos.x, pos.y, {
+            x: sw.x - 32,
+            y: sw.y - 20,
+            width: 64,
+            height: 40,
+          })
+        ) {
+          sw.active = !sw.active;
+          gameState.player.interactionMessage = `${sw.id} (${sw.label}): ${sw.active ? "ENGAGED" : "DISENGAGED"}`;
+          gameState.player.interactionTimer = 2.0;
+          return;
+        }
+      }
+    }
+
     // 2. Check incoming packet selection
     let clickedPacket = null;
     for (let i = gameState.packets.length - 1; i >= 0; i--) {
@@ -1081,7 +1112,10 @@ function drawNetworkPaths() {
   // Incoming paths (left -> center)
   for (const node of gameState.incomingNodes) {
     if (node.minLevel && gameState.evaluation.level < node.minLevel) continue;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+    const routeClosed = node.id === "IN-04" && gameState.switchPanels[1].active;
+    ctx.strokeStyle = routeClosed
+      ? "rgba(100, 116, 139, 0.2)"
+      : "rgba(56, 189, 248, 0.25)";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(node.x + 36, node.y);
