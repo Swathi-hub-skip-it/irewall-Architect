@@ -90,6 +90,7 @@ const ATTACK_KEYS = Object.keys(ATTACK_CATEGORIES);
 const GAME_STATES = {
   TITLE: "TITLE",
   PLAYING: "PLAYING",
+  GAME_OVER: "GAME_OVER",
 };
 
 const gameState = {
@@ -156,12 +157,20 @@ const gameState = {
     levelProgress: 0,
     packetsPerLevel: 12,
     processedInLevel: 0,
+    timeRemaining: 60,
     blockedCount: 0,
     allowedCount: 0,
     breachCount: 0,
     feedbackMessage: "",
     feedbackOk: true,
     feedbackTimer: 0,
+  },
+  restartButton: {
+    x: CONFIG.LOGICAL_WIDTH / 2 - 130,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 80,
+    width: 260,
+    height: 52,
+    hovered: false,
   },
   bgParticles: Array.from({ length: 36 }, (_, i) => ({
     x: (i * 197) % CONFIG.LOGICAL_WIDTH,
@@ -174,6 +183,22 @@ const gameState = {
 
 function startGame() {
   gameState.current = GAME_STATES.PLAYING;
+  gameState.packets = [];
+  gameState.effects = [];
+  gameState.firewallRules = [];
+  gameState.packetSpawnTimer = 0;
+  gameState.selectedPacketId = null;
+  gameState.firewallCore.integrity = 100;
+  gameState.evaluation.score = 0;
+  gameState.evaluation.level = 1;
+  gameState.evaluation.levelProgress = 0;
+  gameState.evaluation.processedInLevel = 0;
+  gameState.evaluation.timeRemaining = 60;
+  gameState.evaluation.blockedCount = 0;
+  gameState.evaluation.allowedCount = 0;
+  gameState.evaluation.breachCount = 0;
+  gameState.evaluation.feedbackMessage = "";
+  gameState.evaluation.feedbackTimer = 0;
 }
 
 function spawnNetworkPacket() {
@@ -253,6 +278,25 @@ function updateGame(dt) {
       input.mouse.y,
       gameState.startButton
     );
+    return;
+  }
+
+  if (gameState.current === GAME_STATES.GAME_OVER) {
+    gameState.restartButton.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.restartButton
+    );
+    return;
+  }
+
+  // Level-based countdown timer (only runs during active gameplay)
+  gameState.evaluation.timeRemaining = Math.max(
+    0,
+    gameState.evaluation.timeRemaining - dt
+  );
+  if (gameState.evaluation.timeRemaining <= 0) {
+    gameState.current = GAME_STATES.GAME_OVER;
     return;
   }
 
@@ -535,6 +579,7 @@ function evaluateIncomingPacket(pkt) {
   if (ev.processedInLevel >= ev.packetsPerLevel) {
     ev.level += 1;
     ev.processedInLevel = 0;
+    ev.timeRemaining = Math.max(30, 60 - (ev.level - 1) * 5);
   }
   ev.levelProgress = ev.processedInLevel / ev.packetsPerLevel;
 
@@ -688,6 +733,14 @@ canvas.addEventListener("mousedown", (e) => {
     return;
   }
 
+  if (
+    gameState.current === GAME_STATES.GAME_OVER &&
+    isPointInRect(pos.x, pos.y, gameState.restartButton)
+  ) {
+    startGame();
+    return;
+  }
+
   if (gameState.current === GAME_STATES.PLAYING) {
     // 1. Check Rule Builder UI clicks
     const rbX = 430;
@@ -753,7 +806,8 @@ window.addEventListener("keydown", (e) => {
   input.keys.add(e.code);
 
   if (
-    gameState.current === GAME_STATES.TITLE &&
+    (gameState.current === GAME_STATES.TITLE ||
+      gameState.current === GAME_STATES.GAME_OVER) &&
     (e.code === "Enter" || e.code === "Space")
   ) {
     startGame();
@@ -871,11 +925,12 @@ function drawControlRoomHUD() {
   ctx.fillText("FIREWALL ARCHITECT // CONTROL ROOM", 24, 28);
 
   ctx.textAlign = "right";
-  ctx.fillStyle = "#38bdf8";
-  ctx.font = "bold 13px 'Segoe UI', system-ui, sans-serif";
   const ev = gameState.evaluation;
+  const secs = Math.ceil(ev.timeRemaining);
+  ctx.fillStyle = secs <= 10 ? "#ef4444" : "#38bdf8";
+  ctx.font = "bold 13px 'Segoe UI', system-ui, sans-serif";
   ctx.fillText(
-    `SCORE: ${ev.score}  |  BLOCKED: ${ev.blockedCount}  |  TRAFFIC: ${ev.allowedCount}  |  MISSED: ${ev.breachCount}  |  RULES: ${gameState.firewallRules.length}`,
+    `TIME: ${secs}s  |  SCORE: ${ev.score}  |  BLOCKED: ${ev.blockedCount}  |  TRAFFIC: ${ev.allowedCount}  |  MISSED: ${ev.breachCount}  |  RULES: ${gameState.firewallRules.length}`,
     CONFIG.LOGICAL_WIDTH - 190,
     28
   );
@@ -1486,11 +1541,48 @@ function drawGameplayScreen() {
   drawControlRoomHUD();
 }
 
+function drawGameOverScreen() {
+  const cx = CONFIG.LOGICAL_WIDTH / 2;
+  const cy = CONFIG.LOGICAL_HEIGHT / 2;
+  const ev = gameState.evaluation;
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ef4444";
+  ctx.font = "bold 56px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("TIME EXPIRED", cx, cy - 90);
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "22px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    `FINAL SCORE: ${ev.score}   |   BLOCKED: ${ev.blockedCount}   |   LEVEL: ${ev.level}`,
+    cx,
+    cy - 20
+  );
+
+  const btn = gameState.restartButton;
+  ctx.fillStyle = btn.hovered
+    ? "rgba(0, 229, 255, 0.22)"
+    : "rgba(0, 229, 255, 0.1)";
+  ctx.strokeStyle = CONFIG.ACCENT_COLOR;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(btn.x, btn.y, btn.width, btn.height, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 18px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("RESTART SIMULATION", cx, btn.y + btn.height / 2);
+}
+
 function renderGame() {
   drawBackgroundGrid();
 
   if (gameState.current === GAME_STATES.TITLE) {
     drawTitleScreen();
+  } else if (gameState.current === GAME_STATES.GAME_OVER) {
+    drawGameOverScreen();
   } else {
     drawGameplayScreen();
   }
