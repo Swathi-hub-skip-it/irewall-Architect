@@ -151,6 +151,11 @@ const gameState = {
   nextRuleId: 1,
   effects: [],
   evaluation: {
+    score: 0,
+    level: 1,
+    levelProgress: 0,
+    packetsPerLevel: 12,
+    processedInLevel: 0,
     blockedCount: 0,
     allowedCount: 0,
     breachCount: 0,
@@ -526,34 +531,45 @@ function evaluateIncomingPacket(pkt) {
     (r) => r.categoryKey === categoryKey
   );
 
+  ev.processedInLevel += 1;
+  if (ev.processedInLevel >= ev.packetsPerLevel) {
+    ev.level += 1;
+    ev.processedInLevel = 0;
+  }
+  ev.levelProgress = ev.processedInLevel / ev.packetsPerLevel;
+
   if (pkt.isThreat) {
     if (matchingRule && matchingRule.action === "BLOCK") {
       ev.blockedCount += 1;
-      ev.feedbackMessage = `BLOCKED ${pkt.category} (${pkt.id})`;
+      ev.score += 100;
+      ev.feedbackMessage = `BLOCKED ${pkt.category} (+100)`;
       ev.feedbackOk = true;
       ev.feedbackTimer = 2.0;
       return "blocked";
     } else {
       ev.breachCount += 1;
+      ev.score = Math.max(0, ev.score - 50);
       gameState.firewallCore.integrity = Math.max(
         0,
         gameState.firewallCore.integrity - 8
       );
       ev.feedbackMessage = matchingRule
-        ? `MISCONFIGURED: ${pkt.category} was ALLOWED!`
-        : `BREACH: No BLOCK rule for ${pkt.category}!`;
+        ? `MISCONFIGURED: ${pkt.category} was ALLOWED! (-50)`
+        : `MISSED: No BLOCK rule for ${pkt.category}! (-50)`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
       return "breach";
     }
   } else {
     if (matchingRule && matchingRule.action === "BLOCK") {
-      ev.feedbackMessage = `MISCONFIGURED: Legitimate traffic blocked!`;
+      ev.score = Math.max(0, ev.score - 25);
+      ev.feedbackMessage = `MISCONFIGURED: Legitimate traffic blocked! (-25)`;
       ev.feedbackOk = false;
       ev.feedbackTimer = 2.5;
       return "blocked";
     } else {
       ev.allowedCount += 1;
+      ev.score += 25;
       return "allowed";
     }
   }
@@ -856,13 +872,37 @@ function drawControlRoomHUD() {
 
   ctx.textAlign = "right";
   ctx.fillStyle = "#38bdf8";
-  ctx.font = "bold 14px 'Segoe UI', system-ui, sans-serif";
+  ctx.font = "bold 13px 'Segoe UI', system-ui, sans-serif";
   const ev = gameState.evaluation;
   ctx.fillText(
-    `BLOCKED: ${ev.blockedCount}  |  ALLOWED: ${ev.allowedCount}  |  BREACHES: ${ev.breachCount}  |  INTEGRITY: ${gameState.firewallCore.integrity}%`,
-    CONFIG.LOGICAL_WIDTH - 24,
+    `SCORE: ${ev.score}  |  BLOCKED: ${ev.blockedCount}  |  TRAFFIC: ${ev.allowedCount}  |  MISSED: ${ev.breachCount}  |  RULES: ${gameState.firewallRules.length}`,
+    CONFIG.LOGICAL_WIDTH - 190,
     28
   );
+
+  // Level progress indicator
+  const barX = CONFIG.LOGICAL_WIDTH - 170;
+  const barY = 20;
+  const barW = 146;
+  const barH = 16;
+
+  ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+  ctx.strokeStyle = "rgba(0, 229, 255, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = CONFIG.ACCENT_COLOR;
+  ctx.beginPath();
+  ctx.roundRect(barX + 2, barY + 2, Math.max(0, (barW - 4) * ev.levelProgress), barH - 4, 3);
+  ctx.fill();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(`LVL ${ev.level}`, barX + barW / 2, barY + barH / 2 + 0.5);
 
   if (ev.feedbackTimer > 0 && ev.feedbackMessage) {
     ctx.textAlign = "center";
