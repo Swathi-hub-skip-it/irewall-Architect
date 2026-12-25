@@ -139,6 +139,16 @@ const gameState = {
   packetSpawnTimer: 0,
   nextPacketId: 1,
   selectedPacketId: null,
+  // Firewall rule-building & active rules
+  ruleBuilder: {
+    selectedCategory: "MALWARE",
+    selectedAction: "BLOCK",
+    validationMessage: "",
+    validationOk: true,
+    validationTimer: 0,
+  },
+  firewallRules: [],
+  nextRuleId: 1,
   bgParticles: Array.from({ length: 36 }, (_, i) => ({
     x: (i * 197) % CONFIG.LOGICAL_WIDTH,
     y: (i * 113) % CONFIG.LOGICAL_HEIGHT,
@@ -238,6 +248,13 @@ function updateGame(dt) {
 
   // Update player movement, collisions, and station proximity
   updatePlayer(dt);
+
+  if (gameState.ruleBuilder.validationTimer > 0) {
+    gameState.ruleBuilder.validationTimer = Math.max(
+      0,
+      gameState.ruleBuilder.validationTimer - dt
+    );
+  }
 
   // Spawn and move animated network packets
   gameState.packetSpawnTimer += dt;
@@ -402,6 +419,46 @@ function updatePlayer(dt) {
   }
 }
 
+const RULE_CATEGORIES = [
+  { key: "MALWARE", label: "Malware" },
+  { key: "PHISHING", label: "Phishing" },
+  { key: "UNAUTHORIZED_ACCESS", label: "Unauth" },
+  { key: "DENIAL_OF_SERVICE", label: "DoS" },
+  { key: "BENIGN", label: "Benign" },
+];
+
+function validateAndApplyRule() {
+  const rb = gameState.ruleBuilder;
+  if (!rb.selectedCategory || !rb.selectedAction) {
+    rb.validationMessage = "Select a category and action.";
+    rb.validationOk = false;
+    rb.validationTimer = 2.5;
+    return;
+  }
+
+  const duplicate = gameState.firewallRules.find(
+    (r) => r.categoryKey === rb.selectedCategory
+  );
+  if (duplicate) {
+    rb.validationMessage = `Rule for ${duplicate.categoryLabel} already exists.`;
+    rb.validationOk = false;
+    rb.validationTimer = 2.5;
+    return;
+  }
+
+  const catObj = RULE_CATEGORIES.find((c) => c.key === rb.selectedCategory);
+  gameState.firewallRules.push({
+    id: `R-${String(gameState.nextRuleId++).padStart(2, "0")}`,
+    categoryKey: rb.selectedCategory,
+    categoryLabel: catObj ? catObj.label : rb.selectedCategory,
+    action: rb.selectedAction,
+  });
+
+  rb.validationMessage = `Rule applied: ${rb.selectedAction} ${catObj.label}`;
+  rb.validationOk = true;
+  rb.validationTimer = 2.5;
+}
+
 function interactWithStation() {
   const p = gameState.player;
   if (!p.nearbyStation) return;
@@ -498,6 +555,50 @@ canvas.addEventListener("mousedown", (e) => {
   }
 
   if (gameState.current === GAME_STATES.PLAYING) {
+    // 1. Check Rule Builder UI clicks
+    const rbX = 430;
+    const rbY = 586;
+    for (let i = 0; i < RULE_CATEGORIES.length; i++) {
+      const btnRect = {
+        x: rbX + 12 + i * 72,
+        y: rbY + 30,
+        width: 66,
+        height: 24,
+      };
+      if (isPointInRect(pos.x, pos.y, btnRect)) {
+        gameState.ruleBuilder.selectedCategory = RULE_CATEGORIES[i].key;
+        return;
+      }
+    }
+
+    // Allow / Block action buttons
+    if (isPointInRect(pos.x, pos.y, { x: rbX + 12, y: rbY + 62, width: 84, height: 26 })) {
+      gameState.ruleBuilder.selectedAction = "ALLOW";
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, { x: rbX + 104, y: rbY + 62, width: 84, height: 26 })) {
+      gameState.ruleBuilder.selectedAction = "BLOCK";
+      return;
+    }
+
+    // Apply Rule button
+    if (isPointInRect(pos.x, pos.y, { x: rbX + 204, y: rbY + 62, width: 164, height: 26 })) {
+      validateAndApplyRule();
+      return;
+    }
+
+    // Active Rules remove click
+    const arX = 826;
+    const arY = 586;
+    for (let i = 0; i < Math.min(gameState.firewallRules.length, 4); i++) {
+      const rmRect = { x: arX + 204, y: arY + 28 + i * 20, width: 18, height: 16 };
+      if (isPointInRect(pos.x, pos.y, rmRect)) {
+        gameState.firewallRules.splice(i, 1);
+        return;
+      }
+    }
+
+    // 2. Check incoming packet selection
     let clickedPacket = null;
     for (let i = gameState.packets.length - 1; i >= 0; i--) {
       const pkt = gameState.packets[i];
@@ -1043,6 +1144,140 @@ function drawPlayer() {
   }
 }
 
+function drawRuleBuilderPanel() {
+  const rb = gameState.ruleBuilder;
+  const x = 430;
+  const y = 586;
+  const w = 380;
+  const h = 118;
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.94)";
+  ctx.strokeStyle = "rgba(0, 229, 255, 0.5)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = CONFIG.ACCENT_COLOR;
+  ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("FIREWALL RULE BUILDER", x + 12, y + 16);
+
+  // Category buttons
+  for (let i = 0; i < RULE_CATEGORIES.length; i++) {
+    const cat = RULE_CATEGORIES[i];
+    const bx = x + 12 + i * 72;
+    const by = y + 30;
+    const selected = rb.selectedCategory === cat.key;
+
+    ctx.fillStyle = selected
+      ? "rgba(0, 229, 255, 0.25)"
+      : "rgba(30, 41, 59, 0.85)";
+    ctx.strokeStyle = selected ? CONFIG.ACCENT_COLOR : "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, 66, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = selected ? CONFIG.TEXT_PRIMARY : CONFIG.TEXT_MUTED;
+    ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(cat.label, bx + 33, by + 12);
+  }
+
+  // ALLOW / BLOCK buttons
+  const actions = [
+    { label: "ALLOW", x: x + 12, color: "#34d399" },
+    { label: "BLOCK", x: x + 104, color: "#ef4444" },
+  ];
+  for (const act of actions) {
+    const selected = rb.selectedAction === act.label;
+    ctx.fillStyle = selected ? `${act.color}33` : "rgba(30, 41, 59, 0.85)";
+    ctx.strokeStyle = selected ? act.color : "rgba(148, 163, 184, 0.35)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(act.x, y + 62, 84, 26, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = selected ? act.color : CONFIG.TEXT_MUTED;
+    ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(act.label, act.x + 42, y + 75);
+  }
+
+  // APPLY RULE button
+  ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+  ctx.strokeStyle = CONFIG.ACCENT_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x + 204, y + 62, 164, 26, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("APPLY RULE", x + 286, y + 75);
+
+  // Validation feedback
+  if (rb.validationTimer > 0 && rb.validationMessage) {
+    ctx.textAlign = "left";
+    ctx.fillStyle = rb.validationOk ? "#34d399" : "#f59e0b";
+    ctx.font = "11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(rb.validationMessage, x + 12, y + 104);
+  }
+}
+
+function drawActiveRulesPanel() {
+  const x = 826;
+  const y = 586;
+  const w = 232;
+  const h = 118;
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.94)";
+  ctx.strokeStyle = "rgba(52, 211, 153, 0.45)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#34d399";
+  ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(`ACTIVE RULES (${gameState.firewallRules.length})`, x + 12, y + 16);
+
+  if (gameState.firewallRules.length === 0) {
+    ctx.fillStyle = CONFIG.TEXT_MUTED;
+    ctx.font = "11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("No rules configured.", x + 12, y + 54);
+    return;
+  }
+
+  for (let i = 0; i < Math.min(gameState.firewallRules.length, 4); i++) {
+    const rule = gameState.firewallRules[i];
+    const ry = y + 36 + i * 20;
+    const isBlock = rule.action === "BLOCK";
+
+    ctx.fillStyle = isBlock ? "#ef4444" : "#34d399";
+    ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(rule.action, x + 12, ry);
+
+    ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+    ctx.font = "11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(rule.categoryLabel, x + 64, ry);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("[×]", x + 204, ry);
+  }
+}
+
 function drawGameplayScreen() {
   drawNetworkPaths();
   drawPackets();
@@ -1057,6 +1292,8 @@ function drawGameplayScreen() {
   drawFirewallCore();
   drawPlayer();
   drawSelectedAttackPanel();
+  drawRuleBuilderPanel();
+  drawActiveRulesPanel();
   drawControlRoomHUD();
 }
 
