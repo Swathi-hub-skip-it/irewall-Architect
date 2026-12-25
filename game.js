@@ -47,6 +47,93 @@ window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
 
 // ============================================================================
+// 1B. AUDIO SYSTEM (WEB AUDIO API)
+// ============================================================================
+
+const audio = {
+  ctx: null,
+  muted: false,
+  volume: 0.35,
+  musicTimer: null,
+  musicStep: 0,
+
+  init() {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === "suspended") {
+      this.ctx.resume();
+    }
+  },
+
+  playTone(freq, duration, type = "sine", gainScale = 0.25, slideTo = null) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) {
+      osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+    }
+
+    gain.gain.setValueAtTime(this.volume * gainScale, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration);
+  },
+
+  playButton() {
+    this.playTone(620, 0.07, "triangle", 0.2, 780);
+  },
+
+  playFirewallActivate() {
+    this.playTone(240, 0.22, "sawtooth", 0.18, 520);
+  },
+
+  playAttackDetect() {
+    this.playTone(880, 0.09, "sine", 0.12, 660);
+  },
+
+  playBlockSuccess() {
+    this.playTone(520, 0.12, "triangle", 0.22, 860);
+  },
+
+  playLevelComplete() {
+    const notes = [440, 554, 659, 880];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.playTone(n, 0.16, "triangle", 0.25), idx * 90);
+    });
+  },
+
+  startMusic() {
+    if (this.musicTimer) return;
+    const bassNotes = [110, 110, 130.81, 98];
+    this.musicTimer = setInterval(() => {
+      if (this.muted || gameState.current !== GAME_STATES.PLAYING) return;
+      const note = bassNotes[this.musicStep % bassNotes.length];
+      this.playTone(note, 0.38, "sine", 0.08);
+      this.musicStep += 1;
+    }, 450);
+  },
+
+  toggleMute() {
+    this.muted = !this.muted;
+  },
+
+  adjustVolume(delta) {
+    this.volume = Math.max(0, Math.min(1, Math.round((this.volume + delta) * 10) / 10));
+  },
+};
+
+// ============================================================================
 // 2. GAME STATE & LOGIC
 // ============================================================================
 
@@ -221,6 +308,8 @@ function startGame() {
   gameState.tutorial.step = 0;
   gameState.tutorial.completed = false;
   gameState.tutorial.feedback = "";
+  audio.playFirewallActivate();
+  audio.startMusic();
 }
 
 function spawnTrafficPattern() {
@@ -417,7 +506,10 @@ function updateGame(dt) {
       const deepScan = gameState.evaluation.level >= 2 && gameState.switchPanels[0].active;
       const detectRange = deepScan ? 540 : 420;
       const idRange = deepScan ? 420 : 300;
-      if (distToCore < detectRange) pkt.detected = true;
+      if (distToCore < detectRange) {
+        if (!pkt.detected && pkt.isThreat) audio.playAttackDetect();
+        pkt.detected = true;
+      }
       if (distToCore < idRange) pkt.identified = true;
 
       // Collision detection with the firewall barrier
@@ -670,6 +762,7 @@ function validateAndApplyRule() {
   rb.validationMessage = `Rule applied (-${cost} budget): ${rb.selectedAction} ${catObj.label}`;
   rb.validationOk = true;
   rb.validationTimer = 2.5;
+  audio.playButton();
 }
 
 function evaluateIncomingPacket(pkt) {
@@ -691,6 +784,7 @@ function evaluateIncomingPacket(pkt) {
       ev.feedbackMessage = `BLOCKED ${pkt.category} (+100)`;
       ev.feedbackOk = true;
       ev.feedbackTimer = 2.0;
+      audio.playBlockSuccess();
       result = "blocked";
     } else {
       ev.breachCount += 1;
@@ -730,6 +824,7 @@ function evaluateIncomingPacket(pkt) {
     ev.feedbackMessage = `LEVEL ${ev.level} UNLOCKED!`;
     ev.feedbackOk = true;
     ev.feedbackTimer = 3.0;
+    audio.playLevelComplete();
   }
   ev.levelProgress = Math.min(1, ev.score / ev.levelTargetScore);
 
@@ -761,6 +856,7 @@ function interactWithStation() {
   const st = p.nearbyStation;
   if (st.type === "core") {
     st.ref.shieldActive = !st.ref.shieldActive;
+    audio.playFirewallActivate();
     p.interactionMessage = `FIREWALL CORE: ${st.ref.shieldActive ? "SHIELD ENGAGED" : "STANDBY MODE"}`;
   } else if (st.type === "incoming") {
     st.ref.status = "active";
@@ -861,6 +957,22 @@ canvas.addEventListener("mousedown", (e) => {
   }
 
   if (gameState.current === GAME_STATES.PLAYING) {
+    // 0. Audio HUD controls (Mute, Vol-, Vol+)
+    if (isPointInRect(pos.x, pos.y, { x: 380, y: 16, width: 52, height: 24 })) {
+      audio.toggleMute();
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, { x: 438, y: 16, width: 24, height: 24 })) {
+      audio.adjustVolume(-0.1);
+      audio.playButton();
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, { x: 466, y: 16, width: 24, height: 24 })) {
+      audio.adjustVolume(0.1);
+      audio.playButton();
+      return;
+    }
+
     // Tutorial Continue button
     if (
       gameState.evaluation.level === 1 &&
@@ -1101,8 +1213,37 @@ function drawControlRoomHUD() {
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = CONFIG.ACCENT_COLOR;
-  ctx.font = "bold 20px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("FIREWALL ARCHITECT // CONTROL ROOM", 24, 28);
+  ctx.font = "bold 18px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("FIREWALL ARCHITECT", 24, 28);
+
+  // Audio controls: MUTE, -, +
+  const muteRect = { x: 380, y: 16, width: 52, height: 24 };
+  ctx.fillStyle = audio.muted ? "rgba(239, 68, 68, 0.25)" : "rgba(0, 229, 255, 0.15)";
+  ctx.strokeStyle = audio.muted ? "#ef4444" : CONFIG.ACCENT_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(muteRect.x, muteRect.y, muteRect.width, muteRect.height, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(audio.muted ? "MUTED" : "AUDIO", muteRect.x + 26, 28);
+
+  for (const [bx, label] of [
+    [438, "-"],
+    [466, "+"],
+  ]) {
+    ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+    ctx.beginPath();
+    ctx.roundRect(bx, 16, 24, 24, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+    ctx.fillText(label, bx + 12, 28);
+  }
 
   ctx.textAlign = "right";
   const ev = gameState.evaluation;
