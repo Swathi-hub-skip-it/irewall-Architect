@@ -150,6 +150,11 @@ const gameState = {
   },
   firewallRules: [],
   nextRuleId: 1,
+  tutorial: {
+    step: 0,
+    completed: false,
+    feedback: "",
+  },
   effects: [],
   evaluation: {
     score: 0,
@@ -199,6 +204,9 @@ function startGame() {
   gameState.evaluation.breachCount = 0;
   gameState.evaluation.feedbackMessage = "";
   gameState.evaluation.feedbackTimer = 0;
+  gameState.tutorial.step = 0;
+  gameState.tutorial.completed = false;
+  gameState.tutorial.feedback = "";
 }
 
 function spawnNetworkPacket() {
@@ -750,6 +758,19 @@ canvas.addEventListener("mousedown", (e) => {
   }
 
   if (gameState.current === GAME_STATES.PLAYING) {
+    // Tutorial Continue button
+    if (
+      gameState.evaluation.level === 1 &&
+      !gameState.tutorial.completed &&
+      isPointInRect(pos.x, pos.y, { x: 350, y: 102, width: 74, height: 22 })
+    ) {
+      gameState.tutorial.step += 1;
+      if (gameState.tutorial.step > 3) {
+        gameState.tutorial.completed = true;
+      }
+      return;
+    }
+
     // 1. Check Rule Builder UI clicks
     const rbX = 430;
     const rbY = 586;
@@ -803,6 +824,14 @@ canvas.addEventListener("mousedown", (e) => {
       }
     }
     gameState.selectedPacketId = clickedPacket ? clickedPacket.id : null;
+    if (
+      clickedPacket &&
+      gameState.evaluation.level === 1 &&
+      gameState.tutorial.step === 0
+    ) {
+      gameState.tutorial.step = 1;
+      gameState.tutorial.feedback = "Packet identified! Now learn Allow vs Block.";
+    }
   }
 });
 
@@ -1530,33 +1559,43 @@ function drawBarrierEffects() {
 }
 
 function drawLevel1Guide() {
-  if (gameState.evaluation.level !== 1) return;
+  if (gameState.evaluation.level !== 1 || gameState.tutorial.completed) return;
 
+  const tut = gameState.tutorial;
   const hasMalwareRule = gameState.firewallRules.some(
     (r) => r.categoryKey === "MALWARE"
   );
-  const hasPhishingRule = gameState.firewallRules.some(
-    (r) => r.categoryKey === "PHISHING"
-  );
-
-  let stepTitle = "LEVEL 1 GUIDE // STEP 1: CONTROL ROOM";
-  let stepText = "Move with WASD/Arrows. Click any packet to inspect it.";
-  if (!hasMalwareRule) {
-    stepTitle = "LEVEL 1 GUIDE // STEP 2: BLOCK MALWARE";
-    stepText = "Select 'Malware' -> 'BLOCK' -> 'APPLY RULE' in the Rule Builder.";
-  } else if (!hasPhishingRule) {
-    stepTitle = "LEVEL 1 GUIDE // STEP 3: BLOCK PHISHING";
-    stepText = "Great! Now create a BLOCK rule for 'Phishing' traffic.";
-  } else {
-    stepTitle = "LEVEL 1 GUIDE // STEP 4: DEFEND & ALLOW";
-    stepText = "Benign traffic is safe. Keep defending until Level 2!";
+  if (tut.step === 2 && hasMalwareRule) {
+    tut.step = 3;
+    tut.feedback = "Rule created! Malware will now be blocked.";
   }
 
-  ctx.fillStyle = "rgba(10, 18, 36, 0.9)";
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+  const steps = [
+    {
+      title: "TUTORIAL 1/4 // IDENTIFY ATTACKS",
+      text: "Click any incoming packet to inspect its category, IP, and port.",
+    },
+    {
+      title: "TUTORIAL 2/4 // ALLOW vs BLOCK",
+      text: "ALLOW lets safe Benign traffic pass. BLOCK stops threats like Malware.",
+    },
+    {
+      title: "TUTORIAL 3/4 // CREATE A RULE",
+      text: "Click 'Malware', select 'BLOCK', then click 'APPLY RULE' below.",
+    },
+    {
+      title: "TUTORIAL 4/4 // READY TO DEFEND",
+      text: tut.feedback || "Create a BLOCK rule for Phishing too. Click CONTINUE!",
+    },
+  ];
+
+  const current = steps[Math.min(tut.step, steps.length - 1)];
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.94)";
+  ctx.strokeStyle = "#38bdf8";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(24, 68, 410, 56, 8);
+  ctx.roundRect(24, 68, 410, 64, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -1564,11 +1603,36 @@ function drawLevel1Guide() {
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#38bdf8";
   ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText(stepTitle, 36, 86);
+  ctx.fillText(current.title, 36, 86);
 
   ctx.fillStyle = CONFIG.TEXT_PRIMARY;
   ctx.font = "12px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText(stepText, 36, 106);
+  ctx.fillText(current.text, 36, 108);
+
+  // Continue button
+  ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+  ctx.strokeStyle = CONFIG.ACCENT_COLOR;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(350, 102, 74, 22, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("CONTINUE", 387, 113);
+
+  // Highlight relevant Rule Builder controls during Step 3
+  if (tut.step === 2) {
+    const pulse = 0.5 + 0.5 * Math.sin(gameState.elapsedTime * 6);
+    ctx.strokeStyle = `rgba(250, 204, 21, ${0.4 + pulse * 0.6})`;
+    ctx.lineWidth = 2.5;
+    // Highlight Malware, BLOCK, and APPLY RULE buttons
+    ctx.strokeRect(442, 616, 66, 24);
+    ctx.strokeRect(534, 648, 84, 26);
+    ctx.strokeRect(634, 648, 164, 26);
+  }
 }
 
 function drawGameplayScreen() {
