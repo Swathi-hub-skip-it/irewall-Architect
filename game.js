@@ -50,6 +50,43 @@ resizeCanvas();
 // 2. GAME STATE & LOGIC
 // ============================================================================
 
+const ATTACK_CATEGORIES = {
+  MALWARE: {
+    key: "MALWARE",
+    name: "Malware",
+    color: "#ef4444",
+    severity: "HIGH",
+    port: 445,
+    description: "Malicious payload attempting system infiltration.",
+  },
+  PHISHING: {
+    key: "PHISHING",
+    name: "Phishing",
+    color: "#f59e0b",
+    severity: "MEDIUM",
+    port: 25,
+    description: "Deceptive credential harvesting attempt.",
+  },
+  UNAUTHORIZED_ACCESS: {
+    key: "UNAUTHORIZED_ACCESS",
+    name: "Unauthorized Access",
+    color: "#a855f7",
+    severity: "HIGH",
+    port: 22,
+    description: "Brute-force or invalid token login attempt.",
+  },
+  DENIAL_OF_SERVICE: {
+    key: "DENIAL_OF_SERVICE",
+    name: "Denial of Service",
+    color: "#ec4899",
+    severity: "CRITICAL",
+    port: 80,
+    description: "High-volume flood targeting service availability.",
+  },
+};
+
+const ATTACK_KEYS = Object.keys(ATTACK_CATEGORIES);
+
 const GAME_STATES = {
   TITLE: "TITLE",
   PLAYING: "PLAYING",
@@ -100,6 +137,8 @@ const gameState = {
   ],
   packets: [],
   packetSpawnTimer: 0,
+  nextPacketId: 1,
+  selectedPacketId: null,
   bgParticles: Array.from({ length: 36 }, (_, i) => ({
     x: (i * 197) % CONFIG.LOGICAL_WIDTH,
     y: (i * 113) % CONFIG.LOGICAL_HEIGHT,
@@ -114,32 +153,58 @@ function startGame() {
 }
 
 function spawnNetworkPacket() {
-  const isIncoming = Math.random() < 0.65;
+  const isIncoming = Math.random() < 0.72;
   const lane = Math.floor(Math.random() * 3);
-  const isThreat = isIncoming && Math.random() < 0.25;
+  const isThreat = isIncoming && Math.random() < 0.55;
+  const id = `PKT-${String(gameState.nextPacketId++).padStart(3, "0")}`;
 
   if (isIncoming) {
     const start = gameState.incomingNodes[lane];
+    const attackKey = isThreat
+      ? ATTACK_KEYS[Math.floor(Math.random() * ATTACK_KEYS.length)]
+      : null;
+    const attackInfo = attackKey ? ATTACK_CATEGORIES[attackKey] : null;
+
     gameState.packets.push({
+      id,
       x: start.x + 36,
       y: start.y,
       targetX: gameState.firewallCore.x - 70,
       targetY: gameState.firewallCore.y,
-      speed: 150 + Math.random() * 70,
+      speed: attackKey === "DENIAL_OF_SERVICE" ? 195 : 130 + Math.random() * 50,
       isThreat,
+      attackType: attackKey,
+      category: attackInfo ? attackInfo.name : "Benign Traffic",
+      severity: attackInfo ? attackInfo.severity : "LOW",
+      port: attackInfo ? attackInfo.port : 443,
+      description: attackInfo
+        ? attackInfo.description
+        : "Standard encrypted network traffic.",
+      sourceIP: `192.168.${10 + lane}.${20 + Math.floor(Math.random() * 200)}`,
+      detected: false,
+      identified: false,
       direction: "in",
       lane,
-      radius: isThreat ? 7 : 5,
+      radius: isThreat ? 11 : 6,
     });
   } else {
     const end = gameState.serverStations[lane];
     gameState.packets.push({
+      id,
       x: gameState.firewallCore.x + 70,
       y: gameState.firewallCore.y,
       targetX: end.x - 46,
       targetY: end.y,
       speed: 160 + Math.random() * 60,
       isThreat: false,
+      attackType: null,
+      category: "Verified Outbound",
+      severity: "NONE",
+      port: 443,
+      description: "Cleared traffic routed to server station.",
+      sourceIP: "10.0.0.1",
+      detected: true,
+      identified: true,
       direction: "out",
       lane,
       radius: 5,
@@ -187,7 +252,20 @@ function updateGame(dt) {
     const dy = pkt.targetY - pkt.y;
     const dist = Math.hypot(dx, dy);
 
+    // Attack detection & identification as traffic approaches the firewall core
+    if (pkt.direction === "in") {
+      const distToCore = Math.hypot(
+        gameState.firewallCore.x - pkt.x,
+        gameState.firewallCore.y - pkt.y
+      );
+      if (distToCore < 420) pkt.detected = true;
+      if (distToCore < 300) pkt.identified = true;
+    }
+
     if (dist < 6) {
+      if (gameState.selectedPacketId === pkt.id) {
+        gameState.selectedPacketId = null;
+      }
       gameState.packets.splice(i, 1);
     } else {
       pkt.x += (dx / dist) * pkt.speed * dt;
@@ -416,6 +494,19 @@ canvas.addEventListener("mousedown", (e) => {
     isPointInRect(pos.x, pos.y, gameState.startButton)
   ) {
     startGame();
+    return;
+  }
+
+  if (gameState.current === GAME_STATES.PLAYING) {
+    let clickedPacket = null;
+    for (let i = gameState.packets.length - 1; i >= 0; i--) {
+      const pkt = gameState.packets[i];
+      if (Math.hypot(pos.x - pkt.x, pos.y - pkt.y) <= pkt.radius + 8) {
+        clickedPacket = pkt;
+        break;
+      }
+    }
+    gameState.selectedPacketId = clickedPacket ? clickedPacket.id : null;
   }
 });
 
@@ -742,15 +833,137 @@ function drawFirewallCore() {
 
 function drawPackets() {
   for (const pkt of gameState.packets) {
-    ctx.fillStyle = pkt.isThreat
-      ? "#ef4444"
-      : pkt.direction === "in"
-      ? "#00e5ff"
-      : "#34d399";
-    ctx.beginPath();
-    ctx.arc(pkt.x, pkt.y, pkt.radius, 0, Math.PI * 2);
-    ctx.fill();
+    const isSelected = gameState.selectedPacketId === pkt.id;
+
+    ctx.save();
+    ctx.translate(pkt.x, pkt.y);
+
+    if (isSelected) {
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, pkt.radius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (!pkt.isThreat) {
+      ctx.fillStyle = pkt.direction === "in" ? "#00e5ff" : "#34d399";
+      ctx.beginPath();
+      ctx.arc(0, 0, pkt.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    const info = ATTACK_CATEGORIES[pkt.attackType];
+    ctx.fillStyle = info.color;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+
+    if (pkt.attackType === "MALWARE") {
+      // Spiky diamond
+      ctx.beginPath();
+      ctx.moveTo(0, -pkt.radius - 2);
+      ctx.lineTo(pkt.radius + 2, 0);
+      ctx.lineTo(0, pkt.radius + 2);
+      ctx.lineTo(-pkt.radius - 2, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (pkt.attackType === "PHISHING") {
+      // Hooked triangle
+      ctx.beginPath();
+      ctx.moveTo(pkt.radius + 2, 0);
+      ctx.lineTo(-pkt.radius, -pkt.radius);
+      ctx.lineTo(-pkt.radius + 3, 0);
+      ctx.lineTo(-pkt.radius, pkt.radius);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (pkt.attackType === "UNAUTHORIZED_ACCESS") {
+      // Hexagon
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const angle = (Math.PI / 3) * i;
+        const px = Math.cos(angle) * pkt.radius;
+        const py = Math.sin(angle) * pkt.radius;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (pkt.attackType === "DENIAL_OF_SERVICE") {
+      // Pulsing multi-ring flood burst
+      const pulse = 2 * Math.sin(gameState.elapsedTime * 10);
+      ctx.beginPath();
+      ctx.arc(0, 0, pkt.radius * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = info.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, pkt.radius + 2 + pulse, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Detection/identification tag
+    if (pkt.detected) {
+      ctx.fillStyle = pkt.identified ? info.color : "#94a3b8";
+      ctx.font = "bold 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(pkt.identified ? info.key.slice(0, 4) : "SCAN", 0, -pkt.radius - 7);
+    }
+
+    ctx.restore();
   }
+}
+
+function drawSelectedAttackPanel() {
+  if (!gameState.selectedPacketId) return;
+  const pkt = gameState.packets.find((p) => p.id === gameState.selectedPacketId);
+  if (!pkt) return;
+
+  const panelX = 24;
+  const panelY = CONFIG.LOGICAL_HEIGHT - 134;
+  const panelW = 390;
+  const panelH = 110;
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.94)";
+  ctx.strokeStyle = pkt.isThreat
+    ? ATTACK_CATEGORIES[pkt.attackType].color
+    : CONFIG.ACCENT_COLOR;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(panelX, panelY, panelW, panelH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = pkt.isThreat
+    ? ATTACK_CATEGORIES[pkt.attackType].color
+    : CONFIG.ACCENT_COLOR;
+  ctx.font = "bold 14px 'Segoe UI', system-ui, sans-serif";
+  const title = pkt.identified
+    ? `${pkt.id} // ${pkt.category.toUpperCase()}`
+    : `${pkt.id} // IDENTIFYING...`;
+  ctx.fillText(title, panelX + 14, panelY + 22);
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    `SRC: ${pkt.sourceIP}   |   PORT: ${pkt.port}   |   SEVERITY: ${pkt.severity}`,
+    panelX + 14,
+    panelY + 48
+  );
+
+  ctx.fillStyle = CONFIG.TEXT_MUTED;
+  ctx.font = "12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    pkt.identified ? pkt.description : "Scanning packet signature...",
+    panelX + 14,
+    panelY + 74
+  );
 }
 
 function drawPlayer() {
@@ -843,6 +1056,7 @@ function drawGameplayScreen() {
 
   drawFirewallCore();
   drawPlayer();
+  drawSelectedAttackPanel();
   drawControlRoomHUD();
 }
 
