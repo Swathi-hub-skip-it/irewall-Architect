@@ -96,6 +96,7 @@ const GAME_STATES = {
 const gameState = {
   current: GAME_STATES.TITLE,
   elapsedTime: 0,
+  stateTransitionAlpha: 1,
   startButton: {
     x: CONFIG.LOGICAL_WIDTH / 2 - 120,
     y: CONFIG.LOGICAL_HEIGHT / 2 + 70,
@@ -199,6 +200,7 @@ const gameState = {
 
 function startGame() {
   gameState.current = GAME_STATES.PLAYING;
+  gameState.stateTransitionAlpha = 1;
   gameState.packets = [];
   gameState.effects = [];
   gameState.firewallRules = [];
@@ -318,6 +320,12 @@ function spawnNetworkPacket(forcedLane = null) {
 
 function updateGame(dt) {
   gameState.elapsedTime += dt;
+  if (gameState.stateTransitionAlpha > 0) {
+    gameState.stateTransitionAlpha = Math.max(
+      0,
+      gameState.stateTransitionAlpha - dt * 2.5
+    );
+  }
 
   // Animate background cyber particles in all states
   for (const p of gameState.bgParticles) {
@@ -352,6 +360,7 @@ function updateGame(dt) {
   );
   if (gameState.evaluation.timeRemaining <= 0) {
     gameState.current = GAME_STATES.GAME_OVER;
+    gameState.stateTransitionAlpha = 1;
     return;
   }
 
@@ -1299,7 +1308,20 @@ function drawFirewallCore() {
   ctx.arc(core.x, core.y, core.radius + 35, 0, Math.PI * 2);
   ctx.fill();
 
-  // Rotating segmented shield ring
+  // Rotating segmented shield ring (firewall activation effect)
+  if (core.shieldActive) {
+    ctx.save();
+    ctx.translate(core.x, core.y);
+    ctx.rotate(-core.rotation * 0.5);
+    ctx.strokeStyle = "rgba(0, 229, 255, 0.28)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 14]);
+    ctx.beginPath();
+    ctx.arc(0, 0, core.radius + 14 + pulse * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(core.x, core.y);
   ctx.rotate(core.rotation);
@@ -1353,6 +1375,11 @@ function drawPackets() {
     }
 
     if (!pkt.isThreat) {
+      ctx.fillStyle = pkt.direction === "in" ? "rgba(0, 229, 255, 0.25)" : "rgba(52, 211, 153, 0.25)";
+      ctx.beginPath();
+      ctx.arc(pkt.direction === "in" ? -8 : 8, 0, pkt.radius * 0.8, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.fillStyle = pkt.direction === "in" ? "#00e5ff" : "#34d399";
       ctx.beginPath();
       ctx.arc(0, 0, pkt.radius, 0, Math.PI * 2);
@@ -1704,6 +1731,11 @@ function drawBarrierEffects() {
     ctx.beginPath();
     ctx.arc(fx.x, fx.y, fx.radius, 0, Math.PI * 2);
     ctx.stroke();
+
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(fx.x, fx.y, fx.radius * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
   }
 }
@@ -1805,6 +1837,13 @@ function drawLevel2Environment() {
     ctx.fillText(sw.id, sw.x, sw.y - 6);
     ctx.font = "9px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText(sw.active ? "ON" : "OFF", sw.x, sw.y + 8);
+
+    // Animated status LED on switch
+    const ledPulse = sw.active ? 0.6 + 0.4 * Math.sin(gameState.elapsedTime * 6) : 0.3;
+    ctx.fillStyle = sw.active ? `rgba(192, 132, 252, ${ledPulse})` : "rgba(100, 116, 139, 0.4)";
+    ctx.beginPath();
+    ctx.arc(sw.x + 22, sw.y - 11, 3.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Resource management indicators (CPU & Bandwidth)
@@ -1902,6 +1941,12 @@ function renderGame() {
     drawGameOverScreen();
   } else {
     drawGameplayScreen();
+  }
+
+  // Smooth fade-in transition between game states
+  if (gameState.stateTransitionAlpha > 0) {
+    ctx.fillStyle = `rgba(6, 10, 20, ${gameState.stateTransitionAlpha})`;
+    ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
   }
 }
 
