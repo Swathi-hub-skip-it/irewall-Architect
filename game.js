@@ -1401,10 +1401,38 @@ function drawTitleScreen() {
     ctx.fillText(label, lBtn.x + lBtn.width / 2, lBtn.y + lBtn.height / 2);
   }
 
-  // Hint
-  ctx.fillStyle = CONFIG.TEXT_MUTED;
-  ctx.font = "14px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("Press ENTER or SPACE to begin", centerX, gameState.lvl1Button.y + 66);
+  // How to Play guide on the Main Menu
+  const guideY = gameState.lvl1Button.y + 62;
+  ctx.fillStyle = "rgba(10, 18, 36, 0.85)";
+  ctx.strokeStyle = "rgba(0, 229, 255, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(centerX - 310, guideY, 620, 92, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = CONFIG.ACCENT_COLOR;
+  ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("HOW TO PLAY", centerX, guideY + 18);
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(
+    "1. Move with WASD / Arrows  |  Click any packet to inspect it",
+    centerX,
+    guideY + 40
+  );
+  ctx.fillText(
+    "2. Select Category -> BLOCK (attacks) or ALLOW (Benign) -> APPLY RULE",
+    centerX,
+    guideY + 58
+  );
+  ctx.fillText(
+    "3. Press E near stations/switches  |  Reach target score before time runs out!",
+    centerX,
+    guideY + 76
+  );
 }
 
 function drawControlRoomHUD() {
