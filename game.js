@@ -1815,16 +1815,23 @@ function drawLevel2Environment() {
   ctx.strokeStyle = "rgba(236, 72, 153, 0.45)";
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(24, 68, 220, 56, 6);
+  ctx.roundRect(24, 68, 240, 74, 6);
   ctx.fill();
   ctx.stroke();
 
   ctx.textAlign = "left";
   ctx.fillStyle = "#ec4899";
   ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText(`CPU: ${cpuLoad}%`, 36, 84);
+  ctx.fillText(`CPU: ${cpuLoad}%   |   BW: ${Math.max(10, bwLoad)}%`, 36, 84);
   ctx.fillStyle = "#38bdf8";
-  ctx.fillText(`BANDWIDTH: ${Math.max(10, bwLoad)}%`, 36, 106);
+  ctx.fillText(
+    `TARGET SCORE: ${gameState.evaluation.score} / ${gameState.evaluation.levelTargetScore}`,
+    36,
+    104
+  );
+  ctx.fillStyle = CONFIG.TEXT_MUTED;
+  ctx.font = "10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("Use SW-A/SW-B & prioritize rules!", 36, 124);
 }
 
 function drawGameplayScreen() {
