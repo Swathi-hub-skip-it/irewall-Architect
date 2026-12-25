@@ -145,6 +145,8 @@ const gameState = {
   resources: {
     cpu: 38,
     bandwidth: 45,
+    ruleBudget: 100,
+    maxRuleBudget: 100,
   },
   packets: [],
   packetSpawnTimer: 0,
@@ -200,6 +202,7 @@ function startGame() {
   gameState.packets = [];
   gameState.effects = [];
   gameState.firewallRules = [];
+  gameState.resources.ruleBudget = gameState.resources.maxRuleBudget;
   gameState.packetSpawnTimer = 0;
   gameState.selectedPacketId = null;
   gameState.firewallCore.integrity = 100;
@@ -585,11 +588,11 @@ function updatePlayer(dt) {
 }
 
 const RULE_CATEGORIES = [
-  { key: "MALWARE", label: "Malware" },
-  { key: "PHISHING", label: "Phishing" },
-  { key: "UNAUTHORIZED_ACCESS", label: "Unauth" },
-  { key: "DENIAL_OF_SERVICE", label: "DoS" },
-  { key: "BENIGN", label: "Benign" },
+  { key: "MALWARE", label: "Malware", cost: 30 },
+  { key: "PHISHING", label: "Phishing", cost: 25 },
+  { key: "UNAUTHORIZED_ACCESS", label: "Unauth", cost: 35 },
+  { key: "DENIAL_OF_SERVICE", label: "DoS", cost: 40 },
+  { key: "BENIGN", label: "Benign", cost: 15 },
 ];
 
 function validateAndApplyRule() {
@@ -612,6 +615,7 @@ function validateAndApplyRule() {
   }
 
   const catObj = RULE_CATEGORIES.find((c) => c.key === rb.selectedCategory);
+  const cost = catObj ? catObj.cost : 25;
   if (rb.selectedCategory === "BENIGN" && rb.selectedAction === "BLOCK") {
     rb.validationMessage = "Invalid: Cannot BLOCK legitimate Benign traffic.";
     rb.validationOk = false;
@@ -619,14 +623,23 @@ function validateAndApplyRule() {
     return;
   }
 
+  if (gameState.resources.ruleBudget < cost) {
+    rb.validationMessage = `Insufficient budget! Need ${cost}, have ${gameState.resources.ruleBudget}.`;
+    rb.validationOk = false;
+    rb.validationTimer = 2.8;
+    return;
+  }
+
+  gameState.resources.ruleBudget -= cost;
   gameState.firewallRules.push({
     id: `R-${String(gameState.nextRuleId++).padStart(2, "0")}`,
     categoryKey: rb.selectedCategory,
     categoryLabel: catObj ? catObj.label : rb.selectedCategory,
     action: rb.selectedAction,
+    cost,
   });
 
-  rb.validationMessage = `Rule applied: ${rb.selectedAction} ${catObj.label}`;
+  rb.validationMessage = `Rule applied (-${cost} budget): ${rb.selectedAction} ${catObj.label}`;
   rb.validationOk = true;
   rb.validationTimer = 2.5;
 }
@@ -865,7 +878,11 @@ canvas.addEventListener("mousedown", (e) => {
     for (let i = 0; i < Math.min(gameState.firewallRules.length, 4); i++) {
       const rmRect = { x: arX + 204, y: arY + 28 + i * 20, width: 18, height: 16 };
       if (isPointInRect(pos.x, pos.y, rmRect)) {
-        gameState.firewallRules.splice(i, 1);
+        const [removed] = gameState.firewallRules.splice(i, 1);
+        gameState.resources.ruleBudget = Math.min(
+          gameState.resources.maxRuleBudget,
+          gameState.resources.ruleBudget + (removed.cost || 0)
+        );
         return;
       }
     }
@@ -1041,9 +1058,9 @@ function drawControlRoomHUD() {
   const ev = gameState.evaluation;
   const secs = Math.ceil(ev.timeRemaining);
   ctx.fillStyle = secs <= 10 ? "#ef4444" : "#38bdf8";
-  ctx.font = "bold 13px 'Segoe UI', system-ui, sans-serif";
+  ctx.font = "bold 12px 'Segoe UI', system-ui, sans-serif";
   ctx.fillText(
-    `TIME: ${secs}s  |  SCORE: ${ev.score}  |  BLOCKED: ${ev.blockedCount}  |  TRAFFIC: ${ev.allowedCount}  |  MISSED: ${ev.breachCount}  |  RULES: ${gameState.firewallRules.length}`,
+    `TIME: ${secs}s  |  SCORE: ${ev.score}  |  BLOCKED: ${ev.blockedCount}  |  MISSED: ${ev.breachCount}  |  RULES: ${gameState.firewallRules.length}  |  BUDGET: ${gameState.resources.ruleBudget}/${gameState.resources.maxRuleBudget}`,
     CONFIG.LOGICAL_WIDTH - 190,
     28
   );
