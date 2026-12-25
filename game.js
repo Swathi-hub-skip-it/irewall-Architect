@@ -2406,26 +2406,8 @@ function renderGame() {
     drawTitleScreen();
   } else if (gameState.current === GAME_STATES.PAUSED) {
     drawPauseScreen();
-  } else if (
-    (gameState.current === GAME_STATES.PLAYING ||
-      gameState.current === GAME_STATES.PAUSED) &&
-    (e.code === "Escape" || e.code === "KeyP")
-  ) {
-    gameState.current =
-      gameState.current === GAME_STATES.PLAYING
-        ? GAME_STATES.PAUSED
-        : GAME_STATES.PLAYING;
   } else if (gameState.current === GAME_STATES.LEVEL_COMPLETE) {
     drawLevelCompleteScreen();
-  } else if (
-    (gameState.current === GAME_STATES.PLAYING ||
-      gameState.current === GAME_STATES.PAUSED) &&
-    (e.code === "Escape" || e.code === "KeyP")
-  ) {
-    gameState.current =
-      gameState.current === GAME_STATES.PLAYING
-        ? GAME_STATES.PAUSED
-        : GAME_STATES.PLAYING;
   } else if (gameState.current === GAME_STATES.GAME_OVER) {
     drawGameOverScreen();
   } else {
