@@ -177,6 +177,7 @@ const ATTACK_KEYS = Object.keys(ATTACK_CATEGORIES);
 const GAME_STATES = {
   TITLE: "TITLE",
   PLAYING: "PLAYING",
+  PAUSED: "PAUSED",
   LEVEL_COMPLETE: "LEVEL_COMPLETE",
   GAME_OVER: "GAME_OVER",
 };
@@ -187,9 +188,23 @@ const gameState = {
   stateTransitionAlpha: 1,
   startButton: {
     x: CONFIG.LOGICAL_WIDTH / 2 - 120,
-    y: CONFIG.LOGICAL_HEIGHT / 2 + 70,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 40,
     width: 240,
-    height: 56,
+    height: 52,
+    hovered: false,
+  },
+  lvl1Button: {
+    x: CONFIG.LOGICAL_WIDTH / 2 - 125,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 108,
+    width: 115,
+    height: 40,
+    hovered: false,
+  },
+  lvl2Button: {
+    x: CONFIG.LOGICAL_WIDTH / 2 + 10,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 108,
+    width: 115,
+    height: 40,
     hovered: false,
   },
   // Control room & network environment
@@ -295,28 +310,39 @@ const gameState = {
   })),
 };
 
-function startGame() {
+function startGame(targetLevel = 1) {
   gameState.current = GAME_STATES.PLAYING;
   gameState.stateTransitionAlpha = 1;
   gameState.packets = [];
   gameState.effects = [];
   gameState.firewallRules = [];
-  gameState.resources.ruleBudget = gameState.resources.maxRuleBudget;
+  gameState.nextRuleId = 1;
+  gameState.nextPacketId = 1;
   gameState.packetSpawnTimer = 0;
   gameState.selectedPacketId = null;
   gameState.firewallCore.integrity = 100;
+  gameState.firewallCore.shieldActive = true;
+  gameState.resources.ruleBudget = gameState.resources.maxRuleBudget;
+  for (const sw of gameState.switchPanels) {
+    sw.active = false;
+  }
+  gameState.player.x = CONFIG.LOGICAL_WIDTH / 2 - 170;
+  gameState.player.y = CONFIG.LOGICAL_HEIGHT / 2 + 10;
+  gameState.player.interactionMessage = "";
+  gameState.player.interactionTimer = 0;
   gameState.evaluation.score = 0;
-  gameState.evaluation.level = 1;
-  gameState.evaluation.levelTargetScore = 500;
+  gameState.evaluation.level = targetLevel;
+  gameState.evaluation.levelTargetScore = targetLevel === 1 ? 500 : 1250;
   gameState.evaluation.levelProgress = 0;
-  gameState.evaluation.timeRemaining = 75;
+  gameState.evaluation.timeRemaining = targetLevel === 1 ? 75 : 60;
   gameState.evaluation.blockedCount = 0;
   gameState.evaluation.allowedCount = 0;
   gameState.evaluation.breachCount = 0;
   gameState.evaluation.feedbackMessage = "";
   gameState.evaluation.feedbackTimer = 0;
+  gameState.loseReason = "";
   gameState.tutorial.step = 0;
-  gameState.tutorial.completed = false;
+  gameState.tutorial.completed = targetLevel > 1;
   gameState.tutorial.feedback = "";
   audio.playFirewallActivate();
   audio.startMusic();
@@ -439,6 +465,30 @@ function updateGame(dt) {
       input.mouse.x,
       input.mouse.y,
       gameState.startButton
+    );
+    gameState.lvl1Button.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.lvl1Button
+    );
+    gameState.lvl2Button.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.lvl2Button
+    );
+    return;
+  }
+
+  if (gameState.current === GAME_STATES.PAUSED) {
+    gameState.restartButton.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.restartButton
+    );
+    gameState.menuButton.hovered = isPointInRect(
+      input.mouse.x,
+      input.mouse.y,
+      gameState.menuButton
     );
     return;
   }
@@ -696,7 +746,16 @@ function updatePlayer(dt) {
           canMoveX = false;
           break;
         }
-      } else if (circleIntersectsRect(nextX, p.y, p.radius, c)) {
+      } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (circleIntersectsRect(nextX, p.y, p.radius, c)) {
         canMoveX = false;
         break;
       }
@@ -710,7 +769,16 @@ function updatePlayer(dt) {
           canMoveY = false;
           break;
         }
-      } else if (circleIntersectsRect(p.x, nextY, p.radius, c)) {
+      } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (circleIntersectsRect(p.x, nextY, p.radius, c)) {
         canMoveY = false;
         break;
       }
@@ -880,11 +948,38 @@ function interactWithStation() {
     st.ref.shieldActive = !st.ref.shieldActive;
     audio.playFirewallActivate();
     p.interactionMessage = `FIREWALL CORE: ${st.ref.shieldActive ? "SHIELD ENGAGED" : "STANDBY MODE"}`;
+  } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
   } else if (st.type === "incoming") {
     st.ref.status = "active";
     p.interactionMessage = `${st.id} (${st.label}): GATEWAY VERIFIED`;
+  } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
   } else if (st.type === "server") {
     p.interactionMessage = `${st.id} (${st.label}): LOAD ${Math.round(st.ref.load * 100)}%`;
+  } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
   } else if (st.type === "switch") {
     st.ref.active = !st.ref.active;
     p.interactionMessage = `${st.id} (${st.label}): ${st.ref.active ? "ENGAGED" : "DISENGAGED"}`;
@@ -962,11 +1057,42 @@ canvas.addEventListener("mousedown", (e) => {
   input.mouse.y = pos.y;
   input.mouse.isDown = true;
 
-  if (
-    gameState.current === GAME_STATES.TITLE &&
-    isPointInRect(pos.x, pos.y, gameState.startButton)
-  ) {
-    startGame();
+  if (gameState.current === GAME_STATES.TITLE) {
+    if (isPointInRect(pos.x, pos.y, gameState.startButton)) {
+      audio.playButton();
+      startGame(1);
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, gameState.lvl1Button)) {
+      audio.playButton();
+      startGame(1);
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, gameState.lvl2Button)) {
+      audio.playButton();
+      startGame(2);
+      return;
+    }
+    return;
+  }
+
+  if (gameState.current === GAME_STATES.PAUSED) {
+    if (isPointInRect(pos.x, pos.y, { x: CONFIG.LOGICAL_WIDTH / 2 - 100, y: CONFIG.LOGICAL_HEIGHT / 2 + 20, width: 200, height: 48 })) {
+      audio.playButton();
+      gameState.current = GAME_STATES.PLAYING;
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, gameState.restartButton)) {
+      audio.playButton();
+      startGame(gameState.evaluation.level);
+      return;
+    }
+    if (isPointInRect(pos.x, pos.y, gameState.menuButton)) {
+      audio.playButton();
+      gameState.current = GAME_STATES.TITLE;
+      gameState.stateTransitionAlpha = 1;
+      return;
+    }
     return;
   }
 
@@ -1017,6 +1143,12 @@ canvas.addEventListener("mousedown", (e) => {
     if (isPointInRect(pos.x, pos.y, { x: 466, y: 16, width: 24, height: 24 })) {
       audio.adjustVolume(0.1);
       audio.playButton();
+      return;
+    }
+
+    if (isPointInRect(pos.x, pos.y, { x: 496, y: 16, width: 54, height: 24 })) {
+      audio.playButton();
+      gameState.current = GAME_STATES.PAUSED;
       return;
     }
 
@@ -1150,6 +1282,15 @@ window.addEventListener("keydown", (e) => {
   ) {
     startGame();
   } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (
     gameState.current === GAME_STATES.PLAYING &&
     e.code === "KeyE"
   ) {
@@ -1238,12 +1379,32 @@ function drawTitleScreen() {
 
   ctx.fillStyle = CONFIG.TEXT_PRIMARY;
   ctx.font = "bold 20px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("START SIMULATION", centerX, btn.y + btn.height / 2);
+  ctx.fillText("START GAME", centerX, btn.y + btn.height / 2);
+
+  // Level 1 & Level 2 direct navigation buttons
+  for (const [lBtn, label] of [
+    [gameState.lvl1Button, "LEVEL 1"],
+    [gameState.lvl2Button, "LEVEL 2"],
+  ]) {
+    ctx.fillStyle = lBtn.hovered
+      ? "rgba(56, 189, 248, 0.25)"
+      : "rgba(15, 23, 42, 0.85)";
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(lBtn.x, lBtn.y, lBtn.width, lBtn.height, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+    ctx.font = "bold 14px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(label, lBtn.x + lBtn.width / 2, lBtn.y + lBtn.height / 2);
+  }
 
   // Hint
   ctx.fillStyle = CONFIG.TEXT_MUTED;
   ctx.font = "14px 'Segoe UI', system-ui, sans-serif";
-  ctx.fillText("Press ENTER or SPACE to begin", centerX, btn.y + btn.height + 32);
+  ctx.fillText("Press ENTER or SPACE to begin", centerX, gameState.lvl1Button.y + 66);
 }
 
 function drawControlRoomHUD() {
@@ -1291,6 +1452,17 @@ function drawControlRoomHUD() {
     ctx.fillStyle = CONFIG.TEXT_PRIMARY;
     ctx.fillText(label, bx + 12, 28);
   }
+
+  // PAUSE button
+  ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+  ctx.beginPath();
+  ctx.roundRect(496, 16, 54, 24, 4);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 10px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("PAUSE", 523, 28);
 
   ctx.textAlign = "right";
   const ev = gameState.evaluation;
@@ -1591,7 +1763,16 @@ function drawPackets() {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (pkt.attackType === "PHISHING") {
+    } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (pkt.attackType === "PHISHING") {
       // Hooked triangle
       ctx.beginPath();
       ctx.moveTo(pkt.radius + 2, 0);
@@ -1601,7 +1782,16 @@ function drawPackets() {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (pkt.attackType === "UNAUTHORIZED_ACCESS") {
+    } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (pkt.attackType === "UNAUTHORIZED_ACCESS") {
       // Hexagon
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
@@ -1614,7 +1804,16 @@ function drawPackets() {
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-    } else if (pkt.attackType === "DENIAL_OF_SERVICE") {
+    } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
+  } else if (pkt.attackType === "DENIAL_OF_SERVICE") {
       // Pulsing multi-ring flood burst
       const pulse = 2 * Math.sin(gameState.elapsedTime * 10);
       ctx.beginPath();
@@ -2170,13 +2369,63 @@ function drawGameOverScreen() {
   drawEndScreenButtons("RESTART");
 }
 
+function drawPauseScreen() {
+  drawGameplayScreen();
+  ctx.fillStyle = "rgba(6, 10, 20, 0.78)";
+  ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+
+  const cx = CONFIG.LOGICAL_WIDTH / 2;
+  const cy = CONFIG.LOGICAL_HEIGHT / 2;
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = CONFIG.ACCENT_COLOR;
+  ctx.font = "bold 48px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("SIMULATION PAUSED", cx, cy - 60);
+
+  // Resume button
+  ctx.fillStyle = "rgba(52, 211, 153, 0.2)";
+  ctx.strokeStyle = "#34d399";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - 100, cy + 20, 200, 48, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "bold 16px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText("RESUME", cx, cy + 44);
+
+  drawEndScreenButtons("RESTART");
+}
+
 function renderGame() {
   drawBackgroundGrid();
 
   if (gameState.current === GAME_STATES.TITLE) {
     drawTitleScreen();
+  } else if (gameState.current === GAME_STATES.PAUSED) {
+    drawPauseScreen();
+  } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
   } else if (gameState.current === GAME_STATES.LEVEL_COMPLETE) {
     drawLevelCompleteScreen();
+  } else if (
+    (gameState.current === GAME_STATES.PLAYING ||
+      gameState.current === GAME_STATES.PAUSED) &&
+    (e.code === "Escape" || e.code === "KeyP")
+  ) {
+    gameState.current =
+      gameState.current === GAME_STATES.PLAYING
+        ? GAME_STATES.PAUSED
+        : GAME_STATES.PLAYING;
   } else if (gameState.current === GAME_STATES.GAME_OVER) {
     drawGameOverScreen();
   } else {
