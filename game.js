@@ -209,8 +209,12 @@ function spawnNetworkPacket() {
 
   if (isIncoming) {
     const start = gameState.incomingNodes[lane];
+    const availableAttacks =
+      gameState.evaluation.level === 1
+        ? ["MALWARE", "PHISHING"]
+        : ATTACK_KEYS;
     const attackKey = isThreat
-      ? ATTACK_KEYS[Math.floor(Math.random() * ATTACK_KEYS.length)]
+      ? availableAttacks[Math.floor(Math.random() * availableAttacks.length)]
       : null;
     const attackInfo = attackKey ? ATTACK_CATEGORIES[attackKey] : null;
 
@@ -321,9 +325,13 @@ function updateGame(dt) {
     );
   }
 
-  // Spawn and move animated network packets
+  // Spawn and move animated network packets (slower & simpler in Level 1)
+  const spawnInterval =
+    gameState.evaluation.level === 1
+      ? 0.95
+      : Math.max(0.35, 0.75 - (gameState.evaluation.level - 2) * 0.1);
   gameState.packetSpawnTimer += dt;
-  if (gameState.packetSpawnTimer >= 0.45) {
+  if (gameState.packetSpawnTimer >= spawnInterval) {
     gameState.packetSpawnTimer = 0;
     spawnNetworkPacket();
   }
@@ -1521,6 +1529,48 @@ function drawBarrierEffects() {
   }
 }
 
+function drawLevel1Guide() {
+  if (gameState.evaluation.level !== 1) return;
+
+  const hasMalwareRule = gameState.firewallRules.some(
+    (r) => r.categoryKey === "MALWARE"
+  );
+  const hasPhishingRule = gameState.firewallRules.some(
+    (r) => r.categoryKey === "PHISHING"
+  );
+
+  let stepTitle = "LEVEL 1 GUIDE // STEP 1: CONTROL ROOM";
+  let stepText = "Move with WASD/Arrows. Click any packet to inspect it.";
+  if (!hasMalwareRule) {
+    stepTitle = "LEVEL 1 GUIDE // STEP 2: BLOCK MALWARE";
+    stepText = "Select 'Malware' -> 'BLOCK' -> 'APPLY RULE' in the Rule Builder.";
+  } else if (!hasPhishingRule) {
+    stepTitle = "LEVEL 1 GUIDE // STEP 3: BLOCK PHISHING";
+    stepText = "Great! Now create a BLOCK rule for 'Phishing' traffic.";
+  } else {
+    stepTitle = "LEVEL 1 GUIDE // STEP 4: DEFEND & ALLOW";
+    stepText = "Benign traffic is safe. Keep defending until Level 2!";
+  }
+
+  ctx.fillStyle = "rgba(10, 18, 36, 0.9)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.5)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(24, 68, 410, 56, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#38bdf8";
+  ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(stepTitle, 36, 86);
+
+  ctx.fillStyle = CONFIG.TEXT_PRIMARY;
+  ctx.font = "12px 'Segoe UI', system-ui, sans-serif";
+  ctx.fillText(stepText, 36, 106);
+}
+
 function drawGameplayScreen() {
   drawNetworkPaths();
   drawPackets();
@@ -1538,6 +1588,7 @@ function drawGameplayScreen() {
   drawSelectedAttackPanel();
   drawRuleBuilderPanel();
   drawActiveRulesPanel();
+  drawLevel1Guide();
   drawControlRoomHUD();
 }
 
