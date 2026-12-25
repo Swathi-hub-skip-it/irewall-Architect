@@ -75,6 +75,19 @@ const gameState = {
     shieldActive: true,
     integrity: 100,
   },
+  player: {
+    x: CONFIG.LOGICAL_WIDTH / 2 - 170,
+    y: CONFIG.LOGICAL_HEIGHT / 2 + 10,
+    radius: 18,
+    speed: 260,
+    facingX: 1,
+    facingY: 0,
+    isMoving: false,
+    walkCycle: 0,
+    nearbyStation: null,
+    interactionMessage: "",
+    interactionTimer: 0,
+  },
   incomingNodes: [
     { id: "IN-01", label: "EXT-GATE A", x: 130, y: 180, status: "active" },
     { id: "IN-02", label: "EXT-GATE B", x: 130, y: 370, status: "active" },
@@ -158,6 +171,9 @@ function updateGame(dt) {
   gameState.firewallCore.rotation += dt * 0.65;
   gameState.firewallCore.pulsePhase += dt * 2.5;
 
+  // Update player movement, collisions, and station proximity
+  updatePlayer(dt);
+
   // Spawn and move animated network packets
   gameState.packetSpawnTimer += dt;
   if (gameState.packetSpawnTimer >= 0.45) {
@@ -178,6 +194,151 @@ function updateGame(dt) {
       pkt.y += (dy / dist) * pkt.speed * dt;
     }
   }
+}
+
+function getStationColliders() {
+  const colliders = [
+    {
+      type: "core",
+      id: "CORE",
+      label: "FIREWALL CORE",
+      shape: "circle",
+      x: gameState.firewallCore.x,
+      y: gameState.firewallCore.y,
+      radius: gameState.firewallCore.radius - 10,
+      ref: gameState.firewallCore,
+    },
+  ];
+
+  for (const node of gameState.incomingNodes) {
+    colliders.push({
+      type: "incoming",
+      id: node.id,
+      label: node.label,
+      shape: "rect",
+      x: node.x - 36,
+      y: node.y - 28,
+      width: 72,
+      height: 56,
+      cx: node.x,
+      cy: node.y,
+      ref: node,
+    });
+  }
+
+  for (const srv of gameState.serverStations) {
+    colliders.push({
+      type: "server",
+      id: srv.id,
+      label: srv.label,
+      shape: "rect",
+      x: srv.x - 46,
+      y: srv.y - 38,
+      width: 92,
+      height: 76,
+      cx: srv.x,
+      cy: srv.y,
+      ref: srv,
+    });
+  }
+
+  return colliders;
+}
+
+function updatePlayer(dt) {
+  const p = gameState.player;
+  let moveX = 0;
+  let moveY = 0;
+
+  if (input.keys.has("KeyW") || input.keys.has("ArrowUp")) moveY -= 1;
+  if (input.keys.has("KeyS") || input.keys.has("ArrowDown")) moveY += 1;
+  if (input.keys.has("KeyA") || input.keys.has("ArrowLeft")) moveX -= 1;
+  if (input.keys.has("KeyD") || input.keys.has("ArrowRight")) moveX += 1;
+
+  p.isMoving = moveX !== 0 || moveY !== 0;
+
+  if (p.isMoving) {
+    const len = Math.hypot(moveX, moveY);
+    moveX /= len;
+    moveY /= len;
+    p.facingX = moveX;
+    p.facingY = moveY;
+    p.walkCycle += dt * 12;
+
+    const nextX = p.x + moveX * p.speed * dt;
+    const nextY = p.y + moveY * p.speed * dt;
+
+    // Resolve X and Y axes separately for smooth sliding along control panels
+    const colliders = getStationColliders();
+
+    let canMoveX = true;
+    for (const c of colliders) {
+      if (c.shape === "circle") {
+        if (circlesOverlap({ x: nextX, y: p.y, radius: p.radius }, c)) {
+          canMoveX = false;
+          break;
+        }
+      } else if (circleIntersectsRect(nextX, p.y, p.radius, c)) {
+        canMoveX = false;
+        break;
+      }
+    }
+    if (canMoveX) p.x = nextX;
+
+    let canMoveY = true;
+    for (const c of colliders) {
+      if (c.shape === "circle") {
+        if (circlesOverlap({ x: p.x, y: nextY, radius: p.radius }, c)) {
+          canMoveY = false;
+          break;
+        }
+      } else if (circleIntersectsRect(p.x, nextY, p.radius, c)) {
+        canMoveY = false;
+        break;
+      }
+    }
+    if (canMoveY) p.y = nextY;
+  }
+
+  // Keep player inside the playable screen bounds (below the 56px HUD bar)
+  const margin = p.radius + 8;
+  p.x = Math.max(margin, Math.min(CONFIG.LOGICAL_WIDTH - margin, p.x));
+  p.y = Math.max(56 + margin, Math.min(CONFIG.LOGICAL_HEIGHT - margin, p.y));
+
+  // Detect nearest interactable firewall station
+  p.nearbyStation = null;
+  let bestDist = 95;
+  for (const c of getStationColliders()) {
+    const cx = c.shape === "circle" ? c.x : c.cx;
+    const cy = c.shape === "circle" ? c.y : c.cy;
+    const dist = Math.hypot(p.x - cx, p.y - cy);
+    const threshold = c.shape === "circle" ? c.radius + 45 : 85;
+    if (dist < threshold && dist < bestDist) {
+      bestDist = dist;
+      p.nearbyStation = c;
+    }
+  }
+
+  if (p.interactionTimer > 0) {
+    p.interactionTimer = Math.max(0, p.interactionTimer - dt);
+  }
+}
+
+function interactWithStation() {
+  const p = gameState.player;
+  if (!p.nearbyStation) return;
+
+  const st = p.nearbyStation;
+  if (st.type === "core") {
+    st.ref.shieldActive = !st.ref.shieldActive;
+    p.interactionMessage = `FIREWALL CORE: ${st.ref.shieldActive ? "SHIELD ENGAGED" : "STANDBY MODE"}`;
+  } else if (st.type === "incoming") {
+    st.ref.status = "active";
+    p.interactionMessage = `${st.id} (${st.label}): GATEWAY VERIFIED`;
+  } else if (st.type === "server") {
+    p.interactionMessage = `${st.id} (${st.label}): LOAD ${Math.round(st.ref.load * 100)}%`;
+  }
+  p.interactionTimer = 2.2;
 }
 
 // ============================================================================
@@ -207,6 +368,14 @@ function circlesOverlap(a, b) {
   const dy = a.y - b.y;
   const radiusSum = a.radius + b.radius;
   return dx * dx + dy * dy <= radiusSum * radiusSum;
+}
+
+function circleIntersectsRect(cx, cy, radius, rect) {
+  const closestX = Math.max(rect.x, Math.min(cx, rect.x + rect.width));
+  const closestY = Math.max(rect.y, Math.min(cy, rect.y + rect.height));
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  return dx * dx + dy * dy < radius * radius;
 }
 
 // ============================================================================
@@ -262,6 +431,11 @@ window.addEventListener("keydown", (e) => {
     (e.code === "Enter" || e.code === "Space")
   ) {
     startGame();
+  } else if (
+    gameState.current === GAME_STATES.PLAYING &&
+    e.code === "KeyE"
+  ) {
+    interactWithStation();
   }
 });
 
@@ -579,6 +753,83 @@ function drawPackets() {
   }
 }
 
+function drawPlayer() {
+  const p = gameState.player;
+  const bob = p.isMoving ? Math.sin(p.walkCycle) * 2.5 : 0;
+
+  ctx.save();
+  ctx.translate(p.x, p.y + bob);
+
+  // Subtle shadow / hover ring
+  ctx.fillStyle = "rgba(0, 229, 255, 0.18)";
+  ctx.beginPath();
+  ctx.ellipse(0, p.radius - 2 - bob, p.radius * 0.9, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated thrusters / feet when moving
+  if (p.isMoving) {
+    const stride = Math.sin(p.walkCycle) * 4;
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(-6, p.radius - 4 + stride * 0.5, 4, 0, Math.PI * 2);
+    ctx.arc(6, p.radius - 4 - stride * 0.5, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Architect suit body
+  ctx.fillStyle = "#0f172a";
+  ctx.strokeStyle = "#00e5ff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, p.radius - 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Directional cyber visor
+  const visorX = p.facingX * 6;
+  const visorY = p.facingY * 6;
+  ctx.fillStyle = "#34d399";
+  ctx.beginPath();
+  ctx.arc(visorX, visorY, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Interaction prompt above player when near a station
+  if (p.nearbyStation) {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.strokeStyle = CONFIG.ACCENT_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(p.x - 68, p.y - 46, 136, 22, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = CONFIG.ACCENT_COLOR;
+    ctx.font = "bold 11px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(`[E] ${p.nearbyStation.id}`, p.x, p.y - 35);
+  }
+
+  // Feedback banner after interacting
+  if (p.interactionTimer > 0 && p.interactionMessage) {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(CONFIG.LOGICAL_WIDTH / 2 - 190, 72, 380, 32, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#34d399";
+    ctx.font = "bold 13px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(p.interactionMessage, CONFIG.LOGICAL_WIDTH / 2, 88);
+  }
+}
+
 function drawGameplayScreen() {
   drawNetworkPaths();
   drawPackets();
@@ -591,6 +842,7 @@ function drawGameplayScreen() {
   }
 
   drawFirewallCore();
+  drawPlayer();
   drawControlRoomHUD();
 }
 
